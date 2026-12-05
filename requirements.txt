@@ -1,0 +1,5 @@
+# Torch version matches ExecuTorch 1.6.0. Python 3.12 is the example environment.
+torch==2.15.0
+torchvision==0.29.2
+opencv-python==4.13.0.92
+ultralytics==8.4.227

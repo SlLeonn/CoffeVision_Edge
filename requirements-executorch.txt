@@ -1,0 +1,2 @@
+-r requirements.txt
+executorch==1.6.0

@@ -1,0 +1,16 @@
+# Paths are relative to the repository root. Keep local changes in experiment.local.toml.
+data = "data/CoffeeLeaf-CO_v2.1.0_data/dataset.yaml"
+runs = "runs"
+imgsz = 640
+epochs = 50
+train_batch = 8
+seed = 42
+
+# Initial operating point for smoke tests only. Tune and freeze on validation.
+confidence = 0.25
+nms_iou = 0.70
+ap_confidence = 0.001
+ap_nms_iou = 0.70
+
+warmup = 5
+repeats = 50

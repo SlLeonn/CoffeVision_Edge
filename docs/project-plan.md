@@ -1,0 +1,19 @@
+# Team plan for Friday, December 11, 2026
+
+**Next action (Monday, Dec 7):** assign one owner per track and book the Pi and GPU. Start the export smoke test from the COCO checkpoint; it does not need the coffee dataset or a trained project model. In parallel, validate the dataset and prepare the GPU, plot templates and presentation. Dates below are internal targets, not new course deadlines.
+
+| Phase | Owner | Done when |
+|---|---|---|
+| **1 · Dec 7: remove the deployment risk** | **A — Pi and export** | Export `yolo11n.pt` on Linux x86-64. Load the `.pt` and the intact ExecuTorch export directory on the same 64-bit Pi 4. Run one recognizable COCO photo through both; compare class IDs, boxes and confidence and record commands, versions and any blocker. |
+| **2 · Dec 7–9: prepare data and train** | **B — data and GPU training** | Verify and validate the CoffeeLeaf-CO v2.1.0 data, using the official grouped lists. Prepare the environment and run a short GPU sanity check while A works. Once the deployment smoke test passes, run the baseline fine-tuning. Preserve the config, seed, `results.csv`, epoch checkpoints and selected checkpoint for handoff. |
+| **3 · Dec 8–10: evaluate and benchmark** | **C — metrics and report**; A runs the Pi benchmark | Plot paired train/validation loss and train/validation mAP50–95 by epoch. Select the checkpoint and tune thresholds on validation, then freeze them. Run the official test and the audit sensitivity check; report overall/per-class AP, background false positives and caveats. A exports and benchmarks the same frozen checkpoint on the same Pi and hands C median/p95 latency, peak RSS and artifact bytes for both runtimes. |
+| **4 · Dec 10–11: integrate, rehearse and submit** | **D — demo and reproducibility**; whole team presents | Run the local interactive demo with the frozen model. Rehearse prediction on a randomly selected test image, including the possibility of zero detections. Verify README instructions from a clean checkout, confirm how the instructor will receive the model artifacts outside Git, and assemble and rehearse the presentation. |
+
+Four tracks, **at most four students**. With three, C and D can share an owner; with fewer, combine tracks but retain the handoffs. Do not wait for the trained model to draft the slides or test the demo entry point. Do not switch to a larger model on a tight deadline before the baseline works end to end.
+
+## Submission and presentation checklist
+
+- **Problem and method:** detecting and locating visible coffee-leaf damage, not classifying a whole photo. Explain the dataset, grouped splits, transitive copy leakage and why miner results do not establish field performance. Justify YOLO11n for the Pi resource budget, the localization and classification components of the training loss, and mAP50–95 as the main detection metric.
+- **Model and experimental evidence:** trained checkpoint, paired loss and mAP50–95 curves, and final test report with the frozen settings and audit limits. Keep the test out of architecture, checkpoint and threshold selection. See the [evaluation protocol](spec.md#experiment-and-evaluation).
+- **Edge comparison:** ExecuTorch `.pte` with its metadata, and a table of absolute measurements and change relative to PyTorch. For metrics where lower is better, report percentage reduction as `(PyTorch − ExecuTorch) / PyTorch × 100`; a negative value means a regression. Show measured latency and peak RAM separately from on-disk size.
+- **Demo, repository and presentation:** an interactive local demo ready for a test image selected by the instructor, GitHub code and reproducible README, and slides covering the above results and repository link. The original brief specifies a Hugging Face Space; this plan replaces only that hosted component with the local demo. Confirm the local demo format for the live evaluation with the instructor.

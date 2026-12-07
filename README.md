@@ -2,6 +2,8 @@
 
 Single-photo detection of visible coffee-leaf damage for a Digital Image Processing final project. Target: a Raspberry Pi 4 running locally; first model: COCO-pretrained YOLO11n fine-tuned on CoffeeLeaf-CO. See the [specification and plan](docs/spec.md) for the audit, evaluation and on-device comparison.
 
+Working as a group? Start with the [team plan for the December 11 presentation](docs/project-plan.md) and the [repository instructions](AGENTS.md).
+
 ## 1. Set up Ubuntu or WSL
 
 Use Ubuntu 24.04 (native or WSL2) with Python 3.12. The skeleton and dataset checks only need Python 3.11+; install the ML dependencies when you are ready to run a model.

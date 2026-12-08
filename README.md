@@ -30,10 +30,14 @@ For GPU training on WSL2, set up the host GPU driver and verify GPU visibility i
 ## 2. Prepare the data and weights
 
 1. Download `CoffeeLeaf-CO_v2.1.0_data.zip` and `SHA256SUMS.txt` from [Zenodo v2.1.0](https://doi.org/10.5281/zenodo.24691602), not the older per-image split. Compare the archive SHA-256 against its line in `SHA256SUMS.txt`, then extract so `data/CoffeeLeaf-CO_v2.1.0_data/` directly contains `dataset.yaml`, the three split lists and the flat `images/` and `labels/` folders. Preserve the upstream structure and attribution (CC BY 4.0).
-2. Save official [COCO YOLO11n weights](https://github.com/ultralytics/assets/releases/download/v8.3.0/yolo11n.pt) as `weights/yolo11n.pt` when ready for the smoke test. Use only trusted, local checkpoint files; inference does not fetch them. Keep photos, model files and outputs in `data/`, `weights/`, `artifacts/` and `runs/`, all ignored by Git.
+2. The initial [COCO YOLO11n weights](https://github.com/ultralytics/assets/releases/download/v8.3.0/yolo11n.pt) are shared as `weights/yolo11n.pt`. Use only trusted checkpoint files; inference does not fetch them. Datasets, photos, new model files and outputs in `data/`, `weights/`, `artifacts/` and `runs/` remain ignored by default; the shared baseline artifacts below are explicit exceptions.
 3. Run `python coffeevision.py validate data/CoffeeLeaf-CO_v2.1.0_data`. This checks flat file/list coverage, paths, image extensions (JPEG, PNG, WebP), stems, label syntax and class range, and counts empty labels; it does not decode images or reproduce the audit. Compare split counts to the [official README](https://zenodo.org/records/24691602/files/README.md).
 
 Defaults are in `experiment.example.toml`. Copy it to the ignored `experiment.local.toml` and pass `--config experiment.local.toml` to use different paths or settings. Run commands from the repository root.
+
+### Shared baseline artifacts
+
+The team's 50-epoch baseline is shared in `runs/yolo11n-baseline/`: `weights/best.pt` and `weights/last.pt`, `results.csv`, `results.png`, PR/F1/P/R curves, confusion matrices and `args.yaml`. The YAML records the original training machine's absolute paths; change paths locally rather than assuming they exist on your computer. The 50 `epoch*.pt` files are **not shared**; consequently the notebook's per-epoch train/val mAP replay requires obtaining them separately. `epoch-map.csv` and the interactive mAP curves have not yet been generated. The included metrics are validation results, not final test results; see the dataset audit in [the specification](docs/spec.md).
 
 ## 3. Train from the notebook
 
@@ -45,7 +49,7 @@ python -m pip check
 jupyter lab
 ```
 
-Open [`training.ipynb`](training.ipynb), enable `RUN_SMOKE` for one full epoch, then use `RUN_TRAIN` for the baseline after the GPU check. Start with batch 4 on a 4 GiB RTX 2050; if it runs out of memory try 2, then 1. If re-running a cell, disable completed training or export stages first. The notebook produces interactive train/validation curves, compares FP32 and INT8 exports on validation, then explicitly freezes a candidate before final test. Follow the [training specification](docs/training-workflow.md) for stages and artifact paths. The defaults run without training, downloading or evaluating test.
+Open [`training.ipynb`](training.ipynb). It contains the recorded training session, with `RUN_TRAIN = True`: **set it to `False` before running cells to inspect existing results**. For a new training run use a different `RUN` directory and enable `RUN_SMOKE` first for one full epoch. Start with batch 4 on a 4 GiB RTX 2050; if it runs out of memory try 2, then 1. If re-running a cell, disable completed training or export stages first. The notebook produces interactive train/validation curves, compares FP32 and INT8 exports on validation, then explicitly freezes a candidate before final test. Follow the [training specification](docs/training-workflow.md) for stages and artifact paths.
 
 ## 4. Use the CLI separately when needed
 
@@ -77,4 +81,4 @@ OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 taskset -c 2 \
 
 For the local demo, run `python coffeevision.py demo --model runs/train/weights/best.pt`. Open the loopback URL shown in the terminal and upload one photo; the UI displays marked boxes and the same detection object as `predict`. This is not a published Space. The model commands may print diagnostic lines before their final JSON; `validate` emits only JSON on success.
 
-No training, benchmark measurements or hardware results are included in the skeleton.
+The shared baseline has not yet been benchmarked on the Raspberry Pi or evaluated on the final test split.

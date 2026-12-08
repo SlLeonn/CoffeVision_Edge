@@ -1,6 +1,6 @@
 # Training and edge deployment notebook
 
-Use `training.ipynb` from the repository root on WSL/Linux. Train on the GPU; export on the Linux host; run inference and measure performance on the Pi. A clean **Run All** does not download data, load weights, start a GPU job, or evaluate test. Local copies of the official dataset and COCO checkpoint are inputs, not notebook dependencies to download implicitly.
+Use `training.ipynb` from the repository root on WSL/Linux. Train on the GPU; export on the Linux host; run inference and measure performance on the Pi. The shared notebook preserves the executed session with `RUN_TRAIN = True`; set it to `False` before inspecting or running cells. Local copies of the official dataset and COCO checkpoint are inputs, not notebook dependencies to download implicitly.
 
 ## Requirements and acceptance
 

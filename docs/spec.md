@@ -30,8 +30,8 @@ Warm up both backends, then report median and nearest-rank p95 wall-clock latenc
 
 ## Ordered plan and acceptance
 
-1. **Export and Pi smoke test first.** Export local COCO `yolo11n.pt` in Linux x86-64; copy the `.pt`, intact export directory and an example photo to the 64-bit Pi 4. Both backends must load and process the same file. Use a recognizable positive example; compare class IDs, confidence and original-image boxes on matches before interpreting runtime differences. Record mismatches, tool versions and exact commands. No training required for this gate.
-2. **Train and evaluate.** Validate the Zenodo layout and run fine-tuning on a GPU. Produce loss and train/val mAP curves, validation-selected thresholds, final AP/background reports with audit caveats, and the paired on-Pi benchmark of the selected checkpoint.
+1. **Train and evaluate first.** Use the [training notebook workflow](training-workflow.md) to validate the Zenodo layout, run a one-epoch GPU check and fine-tune YOLO11n. Produce loss and train/val mAP curves, validation-selected thresholds and final AP/background reports with audit caveats.
+2. **Export and check the Pi.** Export the same selected checkpoint as FP32 and, if the calibration and validation checks pass, INT8. Compare PyTorch and the exported variants on a 64-bit Pi 4 using identical inputs and settings. Record mismatches, tool versions and runtime results. The COCO checkpoint can still be used for an independent smoke check in parallel.
 3. **Integrate the local demo.** Accept one photo, show boxes/classes/confidences and handle empty results without errors. Use release weights, keep hosting local, and use test examples only after choices are frozen.
 
 Skeleton acceptance: CLI help works without the ML stack; synthetic dataset tests pass for both blank and out-of-range labels; model-dependent commands state their prerequisites. Release acceptance remains pending until the physical run and experiment produce evidence.

@@ -2,7 +2,7 @@
 
 Single-photo detection of visible coffee-leaf damage for a Digital Image Processing final project. Target: a Raspberry Pi 4 running locally; first model: COCO-pretrained YOLO11n fine-tuned on CoffeeLeaf-CO. See the [specification and plan](docs/spec.md) for the audit, evaluation and on-device comparison.
 
-Working as a group? Start with the [team plan for the December 11 presentation](docs/project-plan.md) and the [repository instructions](AGENTS.md).
+Working as a group? Start with the [team plan for the December 11 presentation](docs/project-plan.md), the [SDD workflow and tool setup](docs/sdd.md), and the [repository instructions](AGENTS.md).
 
 ## 1. Set up Ubuntu or WSL
 
@@ -20,6 +20,7 @@ Choose the requirements file for the task, then run `python -m pip check`:
 
 | Work | Install with `python -m pip install -r …` |
 |---|---|
+| Run the WSL training notebook, interactive plots and edge exports | `requirements-notebook.txt` |
 | Train/evaluate or run PyTorch on the Pi | `requirements.txt` |
 | Export on x86-64 Linux or run `.pte` on the Pi | `requirements-executorch.txt` |
 | Run the local demo with a `.pt` checkpoint | `requirements-demo.txt` |
@@ -34,17 +35,29 @@ For GPU training on WSL2, set up the host GPU driver and verify GPU visibility i
 
 Defaults are in `experiment.example.toml`. Copy it to the ignored `experiment.local.toml` and pass `--config experiment.local.toml` to use different paths or settings. Run commands from the repository root.
 
-## 3. Run one step at a time
+## 3. Train from the notebook
+
+In the activated WSL environment, start JupyterLab from the repository root:
 
 ```sh
-# First milestone: Linux x86-64 host, no dataset or GPU needed.
+python -m pip install -r requirements-notebook.txt
+python -m pip check
+jupyter lab
+```
+
+Open [`training.ipynb`](training.ipynb), enable `RUN_SMOKE` for one full epoch, then use `RUN_TRAIN` for the baseline after the GPU check. Start with batch 4 on a 4 GiB RTX 2050; if it runs out of memory try 2, then 1. If re-running a cell, disable completed training or export stages first. The notebook produces interactive train/validation curves, compares FP32 and INT8 exports on validation, then explicitly freezes a candidate before final test. Follow the [training specification](docs/training-workflow.md) for stages and artifact paths. The defaults run without training, downloading or evaluating test.
+
+## 4. Use the CLI separately when needed
+
+```sh
+# Optional separate compatibility smoke test: Linux x86-64, no dataset or GPU needed.
 python coffeevision.py export --model weights/yolo11n.pt
 
 # On the Pi: copy the checkpoint, the entire export directory and a positive example photo first.
 python coffeevision.py predict --model weights/yolo11n.pt data/photo.jpg
 python coffeevision.py predict --model weights/yolo11n_executorch_model data/photo.jpg
 
-# After the smoke test: GPU and full local dataset required.
+# Direct CLI alternative; the notebook is the recommended training interface.
 python coffeevision.py train --device 0 --model weights/yolo11n.pt
 
 # Substitute your actual selected checkpoint path. Default split is val.
@@ -53,7 +66,7 @@ python coffeevision.py evaluate --model runs/train/weights/best.pt --split val
 
 For each saved epoch checkpoint, run `evaluate` with `--split train` and `--split val` to build both AP curves; pair the epoch numbers with losses from `results.csv`. Evaluate `--split test` only after freezing model and thresholds. For the audit sensitivity run, create a separate YAML and test list locally: use the same absolute dataset root, resolve the new test list to an absolute path, and put absolute image paths in it after omitting the audit stems. Point a separate TOML config at that YAML and rerun the final test command. See the [protocol](docs/spec.md#experiment-and-evaluation).
 
-After exporting the selected checkpoint with the same config, benchmark on the Pi. Run each command separately on the same allowed CPU (substitute a different CPU number for `2` if needed):
+After exporting the selected checkpoint, benchmark on the Pi. If using notebook artifacts, copy the bundle and pass its `pi.toml` via `--config` for all variants; use `selected.pt` and the complete `fp32_executorch_model` and `int8_executorch_model` directories. Run each command separately on the same allowed CPU (substitute a different CPU number for `2` if needed). For example, with the standalone CLI export:
 
 ```sh
 OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 taskset -c 2 \

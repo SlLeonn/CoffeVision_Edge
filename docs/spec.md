@@ -35,3 +35,8 @@ Warm up both backends, then report median and nearest-rank p95 wall-clock latenc
 3. **Integrate the local demo.** Accept one photo, show boxes/classes/confidences and handle empty results without errors. Use release weights, keep hosting local, and use test examples only after choices are frozen.
 
 Skeleton acceptance: CLI help works without the ML stack; synthetic dataset tests pass for both blank and out-of-range labels; model-dependent commands state their prerequisites. Release acceptance remains pending until the physical run and experiment produce evidence.
+
+## Camera capture and Pi 4 simulation
+
+- **Local camera support:** The local Gradio `demo` accepts both uploaded files and live webcam/camera snapshots (`sources=["upload", "webcam"]`), and the `capture` CLI subcommand grabs a single still frame from a local USB/V4L2 camera (`cv2.VideoCapture`), saves it locally, and routes it through the same `predict()` and `detections()` path.
+- **Containerized Pi 4 simulation (ZimaBlade / Linux host):** A `Dockerfile` and `docker-compose.yml` allow running the local demo under simulated Raspberry Pi 4 constraints (`linux/arm64` via QEMU, 4 CPUs, 4 GiB RAM, and `/dev/video0` camera passthrough) or natively on x86-64. Measurements inside a simulated or x86-64 container are for deployment verification only and must never be reported as hardware-measured Raspberry Pi 4 benchmarks.

@@ -183,6 +183,26 @@ def benchmark(path, photo, cfg):
     }
 
 
+def capture_photo(camera_index, output_path):
+    """Capture a single still frame from a local camera and save it to output_path."""
+    import cv2
+
+    cap = cv2.VideoCapture(camera_index)
+    if not cap.isOpened():
+        cap.release()
+        raise ValueError(f"unable to open camera index {camera_index}")
+    try:
+        ok, frame = cap.read()
+    finally:
+        cap.release()
+    if not ok or frame is None:
+        raise ValueError(f"failed to read a frame from camera index {camera_index}")
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    if not cv2.imwrite(str(output_path), frame):
+        raise ValueError(f"failed to write captured photo: {output_path}")
+    return output_path
+
+
 def run_model_command(args, cfg):
     command = args.command
     if command == "benchmark":
@@ -211,20 +231,44 @@ def run_model_command(args, cfg):
         ))}
     if command == "predict":
         return detections(predict(model, args.photo, cfg))
+    if command == "capture":
+        photo = capture_photo(args.camera, args.out)
+        return detections(predict(model, photo, cfg))
 
     import gradio as gr
 
-    def demo(photo):
-        if photo is None:
-            raise gr.Error("Upload a photo first.")
-        result = predict(model, Path(photo), cfg)
+    def run_prediction(photo_path):
+        result = predict(model, Path(photo_path), cfg)
         return result.plot(pil=True), detections(result)
 
-    gr.Interface(
-        fn=demo, inputs=gr.Image(type="filepath", image_mode=None, sources=["upload"]),
-        outputs=[gr.Image(), gr.JSON()],
-        title="CoffeeVision Edge", analytics_enabled=False, flagging_mode="never",
-    ).launch(server_name="127.0.0.1", share=False)
+    def demo_upload(photo):
+        if photo is None:
+            raise gr.Error("Upload or capture a photo first.")
+        return run_prediction(photo)
+
+    def demo_pi_camera():
+        try:
+            photo = capture_photo(args.camera, Path("captures/latest.jpg"))
+        except ValueError as exc:
+            raise gr.Error(str(exc)) from exc
+        return run_prediction(photo)
+
+    with gr.Blocks(title="CoffeeVision Edge", analytics_enabled=False) as app:
+        gr.Markdown("# CoffeeVision Edge")
+        with gr.Row():
+            with gr.Column():
+                photo_input = gr.Image(
+                    type="filepath", image_mode=None, sources=["upload", "webcam"], label="Photo",
+                )
+                analyze_btn = gr.Button("Analyze Photo", variant="primary")
+                pi_cam_btn = gr.Button("Capture from Pi USB Camera")
+            with gr.Column():
+                annotated_output = gr.Image(label="Detections")
+                json_output = gr.JSON(label="JSON")
+        analyze_btn.click(fn=demo_upload, inputs=photo_input, outputs=[annotated_output, json_output])
+        pi_cam_btn.click(fn=demo_pi_camera, inputs=None, outputs=[annotated_output, json_output])
+
+    app.launch(server_name=args.server_name, server_port=args.server_port, share=False)
     return None
 
 
@@ -238,14 +282,22 @@ def main():
         "evaluate": "Report AP and background false positives (weights and dataset required).",
         "export": "Export local .pt weights to ExecuTorch FP32 (Linux x86-64 host).",
         "predict": "Predict one local photo (weights or exported model required).",
+        "capture": "Capture one photo from a local camera and predict.",
         "benchmark": "Measure one backend per process on the Pi (weights and photo required).",
-        "demo": "Open the local photo demo (weights and Gradio required).",
+        "demo": "Open the local photo/webcam demo (weights and Gradio required).",
     }.items():
         command = commands.add_parser(name, help=help_text, description=help_text)
         command.add_argument("--model", type=Path, required=True, help="Local checkpoint or export directory.")
         command.add_argument("--config", type=Path, default=Path("experiment.example.toml"))
         if name in ("predict", "benchmark"):
             command.add_argument("photo", type=Path)
+        if name in ("capture", "demo"):
+            command.add_argument("--camera", type=int, default=0, help="OpenCV camera index (default: 0).")
+        if name == "capture":
+            command.add_argument("--out", type=Path, default=Path("captures/latest.jpg"), help="Where to save the captured frame.")
+        if name == "demo":
+            command.add_argument("--server-name", default="127.0.0.1", help="Bind host for the Gradio UI (use 0.0.0.0 for LAN/Wi-Fi).")
+            command.add_argument("--server-port", type=int, default=7860, help="Bind port for the Gradio UI.")
         if name in ("train", "evaluate"):
             command.add_argument("--device", default="0" if name == "train" else "cpu")
         if name == "evaluate":

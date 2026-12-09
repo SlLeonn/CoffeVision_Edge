@@ -1,0 +1,13 @@
+.git/
+.venv/
+__pycache__/
+.pytest_cache/
+.codegraph/
+data/
+captures/
+artifacts/
+experiment.local.toml
+*.pt
+*.pte
+*_executorch_model/
+!runs/yolo11n-baseline/weights/best.pt

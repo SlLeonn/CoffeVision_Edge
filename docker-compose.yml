@@ -1,0 +1,34 @@
+services:
+  # Simulates a 64-bit Raspberry Pi 4 (ARM64, 4 CPUs, 4 GiB RAM) on an x86-64 host
+  # such as a ZimaBlade via QEMU binfmt emulation.
+  # Note: simulated timings are for deployment verification, not hardware Pi benchmarks.
+  pi4-sim:
+    build:
+      context: .
+      args:
+        REQ_FILE: requirements-demo.txt
+    platform: linux/arm64
+    cpus: "4.0"
+    mem_limit: 4g
+    ports:
+      - "7860:7860"
+    # Comment out `devices` if no USB camera is attached and you only use browser webcam/upload.
+    devices:
+      - "/dev/video0:/dev/video0"
+    volumes:
+      - ./captures:/app/captures
+
+  # Native x86-64 deployment with Pi 4 CPU/RAM caps for fast live-camera testing on ZimaBlade.
+  zimablade-native:
+    build:
+      context: .
+      args:
+        REQ_FILE: requirements-demo.txt
+    cpus: "4.0"
+    mem_limit: 4g
+    ports:
+      - "7860:7860"
+    devices:
+      - "/dev/video0:/dev/video0"
+    volumes:
+      - ./captures:/app/captures

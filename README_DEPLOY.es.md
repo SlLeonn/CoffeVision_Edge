@@ -2,6 +2,21 @@
 
 Esta rama agrega la captura por cámara y el paso a paso para correr CoffeeVision Edge bare-metal en la **Raspberry Pi 4 oficial (SO de 64 bits, `aarch64`)** usando el modelo base compartido (`runs/yolo11n-baseline/weights/best.pt`).
 
+## Inicio rápido en 1 solo comando (dentro de la Raspberry Pi 4)
+
+```sh
+# Clona la rama deploy, entra a la carpeta y ejecuta el script todo-en-uno de instalación y arranque
+git clone -b deploy https://github.com/SlLeonn/CoffeVision_Edge.git
+cd CoffeVision_Edge
+bash deploy_pi4.sh
+```
+
+`deploy_pi4.sh` instala automáticamente las dependencias del sistema, crea `.venv`, instala PyTorch CPU-only y las librerías de la demo (en ejecuciones siguientes se salta la instalación), muestra la IP de la Pi y levanta la página web en el puerto `7860` usando la cámara USB (`/dev/video0`).
+
+---
+
+## Paso a paso detallado (si prefieres ejecutar los comandos manualmente)
+
 ## Paso 1. Ubicar la Raspberry Pi 4 y entrar por SSH (desde tu PC)
 
 Con la Raspberry Pi 4 conectada a tu red local (por cable Ethernet o Wi-Fi):

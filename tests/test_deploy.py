@@ -65,3 +65,6 @@ class DeployCameraTests(unittest.TestCase):
         self.assertIn("--server-name", demo_help.stdout)
         self.assertIn("--server-port", demo_help.stdout)
         self.assertIn("--camera", demo_help.stdout)
+
+    def test_deploy_pi4_script_has_valid_bash_syntax(self):
+        subprocess.run(["bash", "-n", "deploy_pi4.sh"], check=True)

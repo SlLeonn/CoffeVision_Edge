@@ -2,21 +2,6 @@
 
 Esta rama agrega la captura por cámara y el paso a paso para correr CoffeeVision Edge bare-metal en la **Raspberry Pi 4 oficial (SO de 64 bits, `aarch64`)** usando el modelo base compartido (`runs/yolo11n-baseline/weights/best.pt`).
 
-## Inicio rápido en 1 solo comando (dentro de la Raspberry Pi 4)
-
-```sh
-# Clona la rama deploy, entra a la carpeta y ejecuta el script todo-en-uno de instalación y arranque
-git clone -b deploy https://github.com/SlLeonn/CoffeVision_Edge.git
-cd CoffeVision_Edge
-bash deploy_pi4.sh
-```
-
-`deploy_pi4.sh` instala automáticamente las dependencias del sistema, crea `.venv`, instala PyTorch CPU-only y las librerías de la demo (en ejecuciones siguientes se salta la instalación), muestra la IP de la Pi y levanta la página web en el puerto `7860` usando la cámara USB (`/dev/video0`).
-
----
-
-## Paso a paso detallado (si prefieres ejecutar los comandos manualmente)
-
 ## Paso 1. Ubicar la Raspberry Pi 4 y entrar por SSH (desde tu PC)
 
 Con la Raspberry Pi 4 conectada a tu red local (por cable Ethernet o Wi-Fi):
@@ -47,13 +32,24 @@ sudo nmcli device wifi connect "NOMBRE_WIFI" password "CONTRASENA_WIFI" ifname w
 hostname -I
 ```
 
-## Paso 3. Clonar la rama e instalar dependencias (dentro de la Pi)
+## Paso 3. Clonar la rama y arrancar en un solo comando (dentro de la Pi)
 
 ```sh
 # Clona únicamente la rama deploy del repositorio y entra a la carpeta del proyecto
 git clone -b deploy https://github.com/SlLeonn/CoffeVision_Edge.git
 cd CoffeVision_Edge
 
+# Detecta automáticamente la Raspberry Pi (COFFEEVISION_ENV=pi), instala .venv + dependencias la primera vez y abre la web
+bash run_deploy.sh
+```
+
+> [!NOTE]
+> `run_deploy.sh` detecta `COFFEEVISION_ENV=pi` en `aarch64` / Raspberry Pi (o `desktop` en `x86_64`), instala PyTorch versión CPU (evitando 2+ GB de CUDA), reutiliza `.venv/` en los siguientes arranques, revisa `/dev/video*` e imprime la URL `http://<ip-de-la-pi>:7860`. Puedes forzar el modo manualmente con `COFFEEVISION_ENV=pi` o `COFFEEVISION_ENV=desktop`.
+
+<details>
+<summary>Comandos manuales paso a paso (lo que ejecuta run_deploy.sh por dentro)</summary>
+
+```sh
 # Actualiza apt e instala soporte de entornos virtuales (venv) y librerías gráficas de OpenCV
 sudo apt update && sudo apt install -y python3-venv libgl1 libglib2.0-0t64
 
@@ -69,6 +65,8 @@ python -m pip install --index-url https://download.pytorch.org/whl/cpu torch==2.
 # Instala el resto de dependencias de la demo local (ultralytics, opencv-python, gradio)
 python -m pip install -r requirements-demo.txt
 ```
+
+</details>
 
 ## Paso 4. Ejecutar la detección de objetos (dentro de la Pi)
 

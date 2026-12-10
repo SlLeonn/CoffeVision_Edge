@@ -227,3 +227,63 @@ class DashboardPathsAndReports(unittest.TestCase):
             raw = (REPO_ROOT / rel).read_bytes()
             self.assertTrue(raw.startswith(b"#!/usr/bin/env bash\n"), rel)
             self.assertNotIn(b"\r", raw, f"{rel} must use LF line endings for Linux")
+
+    def test_usb_camera_stream_previews_captures_and_releases_on_stop(self):
+        released = []
+        created = []
+
+        class FakeCap:
+            def __init__(self, idx):
+                self.idx = idx
+                self.n = 0
+                created.append(idx)
+
+            def isOpened(self):
+                return True
+
+            def set(self, prop, value):
+                return True
+
+            def read(self):
+                self.n += 1
+                return True, f"bgr_{self.idx}_{self.n}"
+
+            def release(self):
+                released.append(self.idx)
+
+        fake_cv2 = SimpleNamespace(
+            CAP_V4L2=200,
+            CAP_PROP_FRAME_WIDTH=3,
+            CAP_PROP_FRAME_HEIGHT=4,
+            COLOR_BGR2RGB=4,
+            IMWRITE_JPEG_QUALITY=1,
+            VideoCapture=lambda idx, *args: FakeCap(idx),
+            cvtColor=lambda frame, code: f"rgb({frame})",
+            imencode=lambda ext, frame, params: (True, SimpleNamespace(tobytes=lambda: f"jpg:{frame}".encode())),
+        )
+        fake_pil = ModuleType("PIL")
+        fake_image = ModuleType("PIL.Image")
+        fake_image.fromarray = lambda arr: ("IMG", arr)
+        fake_pil.Image = fake_image
+
+        stream = inference.UsbCameraStream(frame_interval=0.01)
+        try:
+            stream.start(camera_index=0, width=640, height=480, cv2_module=fake_cv2)
+            self.assertTrue(stream.is_running)
+            jpeg = stream.latest_jpeg(quality=70)
+            self.assertIsNotNone(jpeg)
+            self.assertTrue(jpeg.startswith(b"jpg:bgr_0_"))
+            with mock.patch.dict(sys.modules, {"PIL": fake_pil, "PIL.Image": fake_image}):
+                captured = stream.capture_rgb()
+            self.assertEqual(captured[0], "IMG")
+            self.assertTrue(captured[1].startswith("rgb(bgr_0_"))
+
+            # Switching camera index cleanly releases the previous capture.
+            stream.start(camera_index=1, width=640, height=480, cv2_module=fake_cv2)
+            self.assertIn(0, released)
+        finally:
+            stream.stop()
+
+        self.assertFalse(stream.is_running)
+        self.assertIn(1, released)
+        self.assertEqual(created, [0, 1])

@@ -13,16 +13,18 @@ from utils.inference import (
     capture_usb_photo,
     engine,
     frame_predict,
+    get_usb_preview,
     list_usb_video_devices,
     photo_predict,
+    stop_usb_preview,
 )
 from utils.paths import ROOT, RUN, config, discover_models
 from utils.reports import model_stamp, validate_model_path
 
 USB_RESOLUTIONS = {
-    "Predeterminada": (None, None),
-    "640 × 480": (640, 480),
+    "640 × 480 (recomendada Pi 4)": (640, 480),
     "1280 × 720": (1280, 720),
+    "Predeterminada": (None, None),
 }
 
 
@@ -111,12 +113,31 @@ def _run_photo_flow(image, image_bytes, path, cfg, device, auto_run=False):
         _, annotated, data, ms = cached
         _render_prediction_result(image, annotated, data, ms)
     else:
-        st.image(image, caption="Imagen original · lista para analizar", width="stretch")
+        st.image(image, caption="Imagen capturada · lista para analizar", width="stretch")
+
+
+@st.fragment(run_every=0.25)
+def _usb_live_viewfinder():
+    stream = get_usb_preview()
+    if not stream.is_running:
+        return
+    jpeg = stream.latest_jpeg(quality=70)
+    err = stream.latest_error()
+    if jpeg is not None:
+        st.image(
+            jpeg,
+            caption="Vista previa en vivo de la cámara USB (el modelo NO se ejecuta hasta pulsar Capturar)",
+            width="stretch",
+        )
+    elif err:
+        st.warning(err)
+    else:
+        st.info("Esperando primer fotograma de la cámara USB…")
 
 
 def app():
     st.title("Explora la salud visual de la hoja")
-    st.write("Selecciona una imagen o captura una hoja con la cámara USB de la Raspberry Pi 4 para localizar daños visibles.")
+    st.write("Selecciona una imagen o apunta una hoja con la cámara USB de la Raspberry Pi 4 para localizar daños visibles.")
     st.caption("Modelo local de tres clases (.pt o ExecuTorch) · misma ruta de predicción que la CLI · sin envío a la nube")
 
     path = _select_model_path()
@@ -133,27 +154,46 @@ def app():
         horizontal=True,
     )
 
+    if mode != "Cámara USB (Pi 4)":
+        stop_usb_preview()
+
     if mode == "Cámara USB (Pi 4)":
         st.info(
-            "Captura una fotografía fija directamente desde la cámara USB conectada a la Raspberry Pi 4 "
-            "(/dev/videoN) mediante OpenCV. Funciona incluso abriendo el dashboard desde otro equipo por túnel SSH."
+            "La vista previa en vivo muestra la cámara USB conectada a la Raspberry Pi 4 sin ejecutar el modelo. "
+            "YOLO solo corre sobre la fotografía fija que captures al pulsar el botón."
         )
         devices = list_usb_video_devices()
-        col1, col2, col3 = st.columns(3)
+        col1, col2, col3, col4 = st.columns([2, 2, 1.6, 1.4])
         cam_idx = col1.selectbox(
             "Dispositivo USB",
             devices,
             format_func=lambda idx: f"Cámara {idx} (/dev/video{idx})",
         )
-        res_label = col2.selectbox("Resolución solicitada", list(USB_RESOLUTIONS))
-        auto_analyze = col3.checkbox("Analizar al capturar", value=True)
+        res_label = col2.selectbox("Resolución", list(USB_RESOLUTIONS))
+        live_on = col3.toggle("Vista previa en vivo", value=True)
+        auto_analyze = col4.checkbox("Analizar al capturar", value=True)
         width, height = USB_RESOLUTIONS[res_label]
 
-        captured_now = False
-        if st.button("Tomar foto (cámara USB)", type="primary"):
+        stream = get_usb_preview()
+        if live_on:
             try:
-                with st.spinner(f"Capturando desde cámara USB {cam_idx}…"):
-                    img = capture_usb_photo(cam_idx, width=width, height=height)
+                stream.start(cam_idx, width=width, height=height)
+                _usb_live_viewfinder()
+            except Exception as exc:
+                stop_usb_preview()
+                st.error(f"No se pudo iniciar la vista previa USB: {exc}")
+        else:
+            stop_usb_preview()
+
+        captured_now = False
+        btn_label = "Capturar foto y analizar" if auto_analyze else "Capturar foto (cámara USB)"
+        if st.button(btn_label, type="primary"):
+            try:
+                if stream.is_running:
+                    img = stream.capture_rgb()
+                else:
+                    with st.spinner(f"Capturando desde cámara USB {cam_idx}…"):
+                        img = capture_usb_photo(cam_idx, width=width, height=height)
                 buf = BytesIO()
                 img.save(buf, format="PNG")
                 st.session_state["usb_capture"] = (img, buf.getvalue())
@@ -163,8 +203,10 @@ def app():
 
         usb_data = st.session_state.get("usb_capture")
         if usb_data is None:
-            st.caption("Pulsa «Tomar foto (cámara USB)» cuando la hoja esté enfocada frente a la cámara.")
+            st.caption("Enfoca la hoja frente a la cámara USB y pulsa el botón para capturar y evaluar.")
             return
+        st.divider()
+        st.subheader("Fotografía capturada")
         image, raw_bytes = usb_data
         _run_photo_flow(image, raw_bytes, path, cfg, device, auto_run=captured_now and auto_analyze)
         return

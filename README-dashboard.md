@@ -50,7 +50,8 @@ bash scripts/pi4-run.sh
 ## Cámara USB en la Raspberry Pi 4
 
 En **06 · Detector**, elige el modo **Cámara USB (Pi 4)**:
-- Captura una fotografía fija directamente desde `/dev/videoN` en la Raspberry Pi mediante OpenCV (`cv2.VideoCapture` con backend V4L2 cuando está disponible), libera la cámara al terminar y ejecuta la misma ruta `coffeevision.predict` que una foto cargada.
+- Muestra una **vista previa en vivo** de `/dev/videoN` directamente desde la Raspberry Pi mediante OpenCV **sin ejecutar el modelo en cada fotograma** (bajo consumo de CPU y ancho de banda JPEG ligero).
+- Al pulsar **Capturar foto y analizar**, toma el fotograma actual sin compresión y ejecuta el detector una sola vez por la misma ruta `coffeevision.predict` que una foto cargada. Al cambiar de modo o de página, la cámara se libera automáticamente.
 - Funciona tanto en Raspberry Pi OS Desktop como en modo *headless* mediante túnel SSH (sin necesidad de HTTPS ni WebRTC).
 - Para evaluar una imagen entregada por el docente en la demo en vivo, usa el modo **Archivo**.
 

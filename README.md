@@ -83,7 +83,7 @@ OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 taskset -c 2 \
 For the local demo, you have two loopback-only (`127.0.0.1`) options that both use the same `coffeevision.predict` path and never publish a Space:
 
 - **Minimal Gradio demo:** `python coffeevision.py demo --model runs/train/weights/best.pt` (upload one photo).
-- **Full local Streamlit dashboard (recommended on Raspberry Pi 4 with USB camera):** install `requirements-dashboard.txt` alongside `requirements.txt` or `requirements-executorch.txt` and run `python -m streamlit run dashboard/main.py`. It supports both `.pt` checkpoints and intact ExecuTorch export directories (`*_executorch_model`), photo uploads, and still-photo capture directly from a local USB camera (`/dev/videoN`) via OpenCV. See [README-dashboard.md](README-dashboard.md) for Pi 4 USB camera setup and SSH tunnel access (`ssh -L 8501:127.0.0.1:8501 ...`).
+- **Full local Streamlit dashboard (recommended on Raspberry Pi 4 with USB camera):** on a fresh 64-bit Pi 4, run `bash scripts/pi4-setup.sh` and then `bash scripts/pi4-run.sh` (or install `requirements-dashboard.txt` alongside `requirements.txt` / `requirements-executorch.txt` and run `python -m streamlit run dashboard/main.py` from the repository root). It supports both `.pt` checkpoints and intact ExecuTorch export directories (`*_executorch_model`), photo uploads, and still-photo capture directly from a local USB camera (`/dev/videoN`) via OpenCV. See [README-dashboard.md](README-dashboard.md) for Pi 4 USB camera setup and SSH tunnel access (`ssh -L 8501:127.0.0.1:8501 ...`).
 
 The model commands may print diagnostic lines before their final JSON; `validate` emits only JSON on success.
 

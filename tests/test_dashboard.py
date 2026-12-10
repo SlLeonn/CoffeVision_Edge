@@ -221,3 +221,9 @@ class DashboardPathsAndReports(unittest.TestCase):
             )
         self.assertIn("closed", released)
         self.assertIn("empty", released)
+
+    def test_pi4_shell_scripts_use_lf_line_endings(self):
+        for rel in ("scripts/pi4-setup.sh", "scripts/pi4-run.sh"):
+            raw = (REPO_ROOT / rel).read_bytes()
+            self.assertTrue(raw.startswith(b"#!/usr/bin/env bash\n"), rel)
+            self.assertNotIn(b"\r", raw, f"{rel} must use LF line endings for Linux")

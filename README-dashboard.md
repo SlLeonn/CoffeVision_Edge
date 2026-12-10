@@ -2,7 +2,19 @@
 
 Interfaz local de siete páginas integrada en la raíz del repositorio para la Raspberry Pi 4 (64-bit `aarch64`) o entorno local con Python 3.11+ (referencia: 3.12). No reemplaza la CLI (`coffeevision.py`); reutiliza `coffeevision.load_model`, `coffeevision.predict`, `coffeevision.detections` y `coffeevision.validate_dataset`.
 
-## Instalación y ejecución en Raspberry Pi 4 (64-bit)
+## Instalación y ejecución rápida en Raspberry Pi 4 (64-bit, desde cero)
+
+```sh
+sudo apt update && sudo apt install -y git
+git clone --branch dev/interface https://github.com/SlLeonn/CoffeVision_Edge.git
+cd CoffeVision_Edge
+bash scripts/pi4-setup.sh
+bash scripts/pi4-run.sh
+```
+
+`scripts/pi4-setup.sh` verifica `aarch64` y Python 3.11+, detecta automáticamente `libglib2.0-0t64` (Trixie) o `libglib2.0-0` (Bookworm), añade el usuario al grupo `video` para la cámara USB, crea `.venv`, instala PyTorch CPU (evitando descargas CUDA), ExecuTorch y el dashboard, y corre `pip check` + pruebas rápidas. Si no quieres instalar ExecuTorch todavía, pasa `bash scripts/pi4-setup.sh --no-executorch`.
+
+## Instalación manual en Raspberry Pi 4 (64-bit)
 
 1. Verificar arquitectura 64-bit y permisos de cámara USB:
    ```sh

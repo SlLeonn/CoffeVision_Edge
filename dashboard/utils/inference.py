@@ -1,11 +1,29 @@
 import atexit
 from pathlib import Path
 import platform
+import re
+import shutil
+import subprocess
 from tempfile import TemporaryDirectory
 from threading import Event, Lock, RLock, Thread
 import time
 
 from .reports import validate_model_path
+
+_CTRL_LINE_RE = re.compile(
+    r"^\s*([a-z0-9_]+)\s+0x[0-9a-f]+\s+\((int|bool|menu)\)\s*:\s*(.*)$"
+)
+_KV_RE = re.compile(r"\b(min|max|step|default|value)=(-?\d+)")
+
+EXPOSURE_AUTO_KEYS = ("auto_exposure", "exposure_auto")
+EXPOSURE_ABS_KEYS = ("exposure_time_absolute", "exposure_absolute")
+HARDWARE_SLIDER_CONTROLS = (
+    ("brightness", "Brillo (hardware)"),
+    ("contrast", "Contraste (hardware)"),
+    ("gain", "Ganancia (hardware)"),
+    ("backlight_compensation", "Compensación contraluz"),
+    ("gamma", "Gamma (hardware)"),
+)
 
 
 def _load_engine(path):
@@ -89,6 +107,86 @@ def list_usb_video_devices(dev_dir=Path("/dev"), system_name=None):
     return sorted(devices) or [0, 1, 2, 3]
 
 
+def parse_v4l2_controls(text):
+    """Parse `v4l2-ctl --list-ctrls` stdout into structured control metadata."""
+    controls = {}
+    for line in text.splitlines():
+        match = _CTRL_LINE_RE.match(line)
+        if not match:
+            continue
+        name, ctrl_type, rest = match.groups()
+        entry = {"type": ctrl_type, "inactive": "inactive" in rest}
+        for key, raw_val in _KV_RE.findall(rest):
+            entry[key] = int(raw_val)
+        if "value" in entry:
+            controls[name] = entry
+    return controls
+
+
+def list_v4l2_controls(camera_index, runner=subprocess.run):
+    """Query supported hardware V4L2 controls for `/dev/videoN` on Linux."""
+    if platform.system() != "Linux" or shutil.which("v4l2-ctl") is None:
+        return {}
+    dev = f"/dev/video{int(camera_index)}"
+    try:
+        proc = runner(
+            ["v4l2-ctl", "-d", dev, "--list-ctrls"],
+            capture_output=True,
+            text=True,
+            timeout=3,
+            check=False,
+        )
+    except OSError:
+        return {}
+    if proc.returncode != 0:
+        return {}
+    return parse_v4l2_controls(proc.stdout)
+
+
+def set_v4l2_controls(camera_index, controls, runner=subprocess.run):
+    """Apply V4L2 controls in safe order (auto_exposure before exposure_time_absolute)."""
+    if not controls or platform.system() != "Linux" or shutil.which("v4l2-ctl") is None:
+        return False
+    dev = f"/dev/video{int(camera_index)}"
+    ordered = []
+    for key in EXPOSURE_AUTO_KEYS:
+        if key in controls:
+            ordered.append((key, int(controls[key])))
+    for key, val in controls.items():
+        if key not in EXPOSURE_AUTO_KEYS:
+            ordered.append((key, int(val)))
+
+    ok = True
+    for key, val in ordered:
+        try:
+            proc = runner(
+                ["v4l2-ctl", "-d", dev, f"--set-ctrl={key}={val}"],
+                capture_output=True,
+                text=True,
+                timeout=3,
+                check=False,
+            )
+            if proc.returncode != 0:
+                ok = False
+        except OSError:
+            return False
+    return ok
+
+
+def apply_image_adjustments(image, *, gamma=1.0, brightness=1.0):
+    """Apply optional software gamma and brightness correction to an RGB PIL.Image."""
+    out = image
+    if abs(float(gamma) - 1.0) > 1e-3:
+        g = max(0.1, float(gamma))
+        lut = [min(255, max(0, int(round(((i / 255.0) ** (1.0 / g)) * 255.0)))) for i in range(256)]
+        out = out.point(lut * len(out.getbands()))
+    if abs(float(brightness) - 1.0) > 1e-3:
+        from PIL import ImageEnhance
+
+        out = ImageEnhance.Brightness(out).enhance(max(0.1, float(brightness)))
+    return out
+
+
 def _open_usb_capture(idx, width, height, cv2):
     cap = None
     if platform.system() == "Linux" and hasattr(cv2, "CAP_V4L2"):
@@ -104,13 +202,18 @@ def _open_usb_capture(idx, width, height, cv2):
             f"No se pudo abrir la cámara USB índice {idx} (/dev/video{idx}). "
             "Verifica que esté conectada, no esté ocupada por otro proceso y que el usuario pertenezca al grupo 'video'."
         )
+    # Prefer MJPG and minimal internal buffer to avoid USB 2.0 lag on Raspberry Pi 4.
+    if hasattr(cv2, "VideoWriter_fourcc") and hasattr(cv2, "CAP_PROP_FOURCC"):
+        cap.set(cv2.CAP_PROP_FOURCC, cv2.VideoWriter_fourcc(*"MJPG"))
+    if hasattr(cv2, "CAP_PROP_BUFFERSIZE"):
+        cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)
     if width is not None and height is not None:
         cap.set(cv2.CAP_PROP_FRAME_WIDTH, int(width))
         cap.set(cv2.CAP_PROP_FRAME_HEIGHT, int(height))
     return cap
 
 
-def capture_usb_photo(camera_index=0, width=None, height=None, warmup_frames=4, cv2_module=None):
+def capture_usb_photo(camera_index=0, width=None, height=None, warmup_frames=8, cv2_module=None):
     """Capture a single RGB still photo from a local USB camera (e.g. Raspberry Pi 4 /dev/videoN)."""
     cv2 = cv2_module
     if cv2 is None:
@@ -140,7 +243,7 @@ def capture_usb_photo(camera_index=0, width=None, height=None, warmup_frames=4, 
 class UsbCameraStream:
     """Lightweight background reader for a local USB viewfinder (no model inference)."""
 
-    def __init__(self, frame_interval=0.06):
+    def __init__(self, frame_interval=0.05):
         self._frame_interval = frame_interval
         self._lock = Lock()
         self._stop = Event()
@@ -175,11 +278,12 @@ class UsbCameraStream:
             self._latest_bgr = None
             self._error = None
 
-        # Grab one initial frame before returning so the preview shows up promptly.
-        ok, frame = cap.read()
-        if ok and frame is not None:
-            with self._lock:
-                self._latest_bgr = frame
+        # Discard a few initial frames so sensor auto-exposure settles before first display.
+        for _ in range(4):
+            ok, frame = cap.read()
+            if ok and frame is not None:
+                with self._lock:
+                    self._latest_bgr = frame
 
         def reader():
             try:
@@ -219,19 +323,32 @@ class UsbCameraStream:
         with self._lock:
             return self._error
 
-    def latest_jpeg(self, quality=70):
+    def latest_jpeg(self, quality=65, max_width=640, gamma=1.0, brightness=1.0):
         with self._lock:
             bgr = self._latest_bgr
             cv2 = self._cv2
         if bgr is None or cv2 is None:
             return None
+        frame = bgr
+        if hasattr(frame, "shape") and len(frame.shape) >= 2 and frame.shape[1] > max_width:
+            scale = max_width / float(frame.shape[1])
+            frame = cv2.resize(frame, (int(max_width), max(1, int(frame.shape[0] * scale))))
+        if abs(float(gamma) - 1.0) > 1e-3 or abs(float(brightness) - 1.0) > 1e-3:
+            rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
+            from io import BytesIO
+            from PIL import Image
+
+            adjusted = apply_image_adjustments(Image.fromarray(rgb), gamma=gamma, brightness=brightness)
+            buf = BytesIO()
+            adjusted.save(buf, format="JPEG", quality=int(quality))
+            return buf.getvalue()
         params = [int(cv2.IMWRITE_JPEG_QUALITY), int(quality)] if hasattr(cv2, "IMWRITE_JPEG_QUALITY") else []
-        ok, buf = cv2.imencode(".jpg", bgr, params)
+        ok, buf = cv2.imencode(".jpg", frame, params)
         if not ok:
             return None
         return buf.tobytes()
 
-    def capture_rgb(self):
+    def capture_rgb(self, *, gamma=1.0, brightness=1.0):
         with self._lock:
             bgr = self._latest_bgr
             cv2 = self._cv2
@@ -241,7 +358,7 @@ class UsbCameraStream:
         rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
         from PIL import Image
 
-        return Image.fromarray(rgb)
+        return apply_image_adjustments(Image.fromarray(rgb), gamma=gamma, brightness=brightness)
 
 
 _USB_PREVIEW = UsbCameraStream()

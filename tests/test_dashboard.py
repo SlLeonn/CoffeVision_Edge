@@ -287,3 +287,40 @@ class DashboardPathsAndReports(unittest.TestCase):
         self.assertFalse(stream.is_running)
         self.assertIn(1, released)
         self.assertEqual(created, [0, 1])
+
+    def test_v4l2_control_parsing_and_safe_ordering(self):
+        sample = (
+            "User Controls\n"
+            "  brightness 0x00980900 (int) : min=-64 max=64 step=1 default=0 value=12\n"
+            "  contrast 0x00980901 (int) : min=0 max=64 step=1 default=32 value=32\n"
+            "Camera Controls\n"
+            "  auto_exposure 0x009a0901 (menu) : min=0 max=3 default=3 value=3 (Aperture Priority Mode)\n"
+            "  exposure_time_absolute 0x009a0902 (int) : min=1 max=5000 step=1 default=157 value=157 flags=inactive\n"
+        )
+        parsed = inference.parse_v4l2_controls(sample)
+        self.assertEqual(parsed["brightness"]["min"], -64)
+        self.assertEqual(parsed["brightness"]["value"], 12)
+        self.assertTrue(parsed["exposure_time_absolute"]["inactive"])
+        self.assertEqual(parsed["auto_exposure"]["value"], 3)
+
+        calls = []
+
+        def fake_runner(cmd, **kwargs):
+            calls.append(cmd)
+            return SimpleNamespace(returncode=0, stdout="")
+
+        with mock.patch("platform.system", return_value="Linux"), mock.patch(
+            "shutil.which", return_value="/usr/bin/v4l2-ctl"
+        ):
+            ok = inference.set_v4l2_controls(
+                0,
+                {"exposure_time_absolute": 40, "brightness": -10, "auto_exposure": 1},
+                runner=fake_runner,
+            )
+
+        self.assertTrue(ok)
+        # auto_exposure must be set before exposure_time_absolute so V4L2 unlocks manual exposure.
+        self.assertEqual(
+            [c[-1] for c in calls],
+            ["--set-ctrl=auto_exposure=1", "--set-ctrl=exposure_time_absolute=40", "--set-ctrl=brightness=-10"],
+        )

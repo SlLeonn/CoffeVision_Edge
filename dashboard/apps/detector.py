@@ -1,3 +1,4 @@
+import base64
 from collections import Counter
 import hashlib
 from io import BytesIO
@@ -10,12 +11,18 @@ from PIL import Image, ImageOps
 import streamlit as st
 
 from utils.inference import (
+    EXPOSURE_ABS_KEYS,
+    EXPOSURE_AUTO_KEYS,
+    HARDWARE_SLIDER_CONTROLS,
+    apply_image_adjustments,
     capture_usb_photo,
     engine,
     frame_predict,
     get_usb_preview,
     list_usb_video_devices,
+    list_v4l2_controls,
     photo_predict,
+    set_v4l2_controls,
     stop_usb_preview,
 )
 from utils.paths import ROOT, RUN, config, discover_models
@@ -116,23 +123,106 @@ def _run_photo_flow(image, image_bytes, path, cfg, device, auto_run=False):
         st.image(image, caption="Imagen capturada · lista para analizar", width="stretch")
 
 
-@st.fragment(run_every=0.25)
-def _usb_live_viewfinder():
+@st.fragment(run_every=0.35)
+def _usb_live_viewfinder(sw_gamma, sw_brightness):
     stream = get_usb_preview()
     if not stream.is_running:
         return
-    jpeg = stream.latest_jpeg(quality=70)
+    jpeg = stream.latest_jpeg(quality=65, max_width=640, gamma=sw_gamma, brightness=sw_brightness)
     err = stream.latest_error()
     if jpeg is not None:
-        st.image(
-            jpeg,
-            caption="Vista previa en vivo de la cámara USB (el modelo NO se ejecuta hasta pulsar Capturar)",
-            width="stretch",
+        encoded = base64.b64encode(jpeg).decode("ascii")
+        st.markdown(
+            f'<img src="data:image/jpeg;base64,{encoded}" '
+            f'style="width:100%;max-width:720px;border-radius:14px;border:1px solid #cdd9c7;display:block;" '
+            f'alt="Vista previa USB en vivo" />',
+            unsafe_allow_html=True,
         )
+        st.caption("Vista previa en vivo de la cámara USB (el modelo NO se ejecuta hasta pulsar Capturar).")
     elif err:
         st.warning(err)
     else:
         st.info("Esperando primer fotograma de la cámara USB…")
+
+
+def _render_usb_camera_controls(cam_idx):
+    cache_key = f"v4l2_ctrls_{cam_idx}"
+    if cache_key not in st.session_state:
+        st.session_state[cache_key] = list_v4l2_controls(cam_idx)
+    ctrls = st.session_state[cache_key]
+
+    with st.expander("Brillo y exposición de la cámara USB (ajustar si se ve blanca o muy oscura)", expanded=True):
+        if ctrls:
+            if st.button("Restaurar valores de fábrica de la cámara", key=f"reset_v4l2_{cam_idx}"):
+                defaults = {name: info["default"] for name, info in ctrls.items() if "default" in info}
+                set_v4l2_controls(cam_idx, defaults)
+                st.session_state[cache_key] = list_v4l2_controls(cam_idx)
+                st.session_state.pop(f"v4l2_applied_{cam_idx}", None)
+                st.rerun()
+
+            desired = {}
+            auto_key = next((k for k in EXPOSURE_AUTO_KEYS if k in ctrls), None)
+            abs_key = next((k for k in EXPOSURE_ABS_KEYS if k in ctrls), None)
+
+            auto_enabled = True
+            if auto_key is not None:
+                auto_info = ctrls[auto_key]
+                auto_enabled = st.toggle(
+                    "Exposición automática (desactívala para bajar la luz quemada)",
+                    value=auto_info["value"] != 1,
+                    key=f"ctrl_{cam_idx}_{auto_key}",
+                )
+                desired[auto_key] = 3 if auto_enabled else 1
+
+            if abs_key is not None and not auto_enabled:
+                info = ctrls[abs_key]
+                desired[abs_key] = st.slider(
+                    "Exposición manual (baja este valor si la imagen sale blanca)",
+                    min_value=info["min"],
+                    max_value=info["max"],
+                    value=min(info["max"], max(info["min"], info["value"])),
+                    step=max(1, info.get("step", 1)),
+                    key=f"ctrl_{cam_idx}_{abs_key}",
+                )
+
+            cols = st.columns(2)
+            col_i = 0
+            for ctrl_name, label in HARDWARE_SLIDER_CONTROLS:
+                if ctrl_name not in ctrls:
+                    continue
+                info = ctrls[ctrl_name]
+                if "min" not in info or "max" not in info:
+                    continue
+                desired[ctrl_name] = cols[col_i % 2].slider(
+                    label,
+                    min_value=info["min"],
+                    max_value=info["max"],
+                    value=min(info["max"], max(info["min"], info["value"])),
+                    step=max(1, info.get("step", 1)),
+                    key=f"ctrl_{cam_idx}_{ctrl_name}",
+                )
+                col_i += 1
+
+            applied_key = f"v4l2_applied_{cam_idx}"
+            if desired and st.session_state.get(applied_key) != desired:
+                set_v4l2_controls(cam_idx, desired)
+                st.session_state[applied_key] = dict(desired)
+        else:
+            st.caption(
+                "No se detectaron controles V4L2 de hardware para esta cámara "
+                "(puedes usar los ajustes por software abajo)."
+            )
+
+        c1, c2 = st.columns(2)
+        sw_gamma = c1.slider(
+            "Gamma (software)", 0.30, 2.50, 1.00, 0.05,
+            help="Menor a 1.0 oscurece tonos medios; mayor a 1.0 aclara.",
+        )
+        sw_brightness = c2.slider(
+            "Brillo (software)", 0.25, 2.00, 1.00, 0.05,
+            help="Solo ajusta después de capturar; si los blancos salen quemados, baja primero la exposición de hardware arriba.",
+        )
+    return sw_gamma, sw_brightness
 
 
 def app():
@@ -160,7 +250,7 @@ def app():
     if mode == "Cámara USB (Pi 4)":
         st.info(
             "La vista previa en vivo muestra la cámara USB conectada a la Raspberry Pi 4 sin ejecutar el modelo. "
-            "YOLO solo corre sobre la fotografía fija que captures al pulsar el botón."
+            "Ajusta la exposición/brillo en vivo si la imagen se ve quemada, y pulsa el botón para capturar y detectar."
         )
         devices = list_usb_video_devices()
         col1, col2, col3, col4 = st.columns([2, 2, 1.6, 1.4])
@@ -174,11 +264,13 @@ def app():
         auto_analyze = col4.checkbox("Analizar al capturar", value=True)
         width, height = USB_RESOLUTIONS[res_label]
 
+        sw_gamma, sw_brightness = _render_usb_camera_controls(cam_idx)
+
         stream = get_usb_preview()
         if live_on:
             try:
                 stream.start(cam_idx, width=width, height=height)
-                _usb_live_viewfinder()
+                _usb_live_viewfinder(sw_gamma, sw_brightness)
             except Exception as exc:
                 stop_usb_preview()
                 st.error(f"No se pudo iniciar la vista previa USB: {exc}")
@@ -190,10 +282,14 @@ def app():
         if st.button(btn_label, type="primary"):
             try:
                 if stream.is_running:
-                    img = stream.capture_rgb()
+                    img = stream.capture_rgb(gamma=sw_gamma, brightness=sw_brightness)
                 else:
                     with st.spinner(f"Capturando desde cámara USB {cam_idx}…"):
-                        img = capture_usb_photo(cam_idx, width=width, height=height)
+                        img = apply_image_adjustments(
+                            capture_usb_photo(cam_idx, width=width, height=height),
+                            gamma=sw_gamma,
+                            brightness=sw_brightness,
+                        )
                 buf = BytesIO()
                 img.save(buf, format="PNG")
                 st.session_state["usb_capture"] = (img, buf.getvalue())

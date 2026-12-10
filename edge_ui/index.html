@@ -1,0 +1,864 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>CoffeeVision Edge · Raspberry Pi 4</title>
+  <style>
+    :root {
+      --bg: #f8f7ef;
+      --surface: #fffdf6;
+      --sidebar: #e5eddf;
+      --border: #cdd9c7;
+      --primary: #326a45;
+      --primary-dark: #204633;
+      --accent: #b78342;
+      --text: #243b2d;
+      --muted: #52714c;
+      --warn-bg: #fff5df;
+      --warn-border: #e5be75;
+      --err-bg: #fdecec;
+      --err-border: #e09a9a;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0; font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+      background: var(--bg); color: var(--text); display: flex; min-height: 100vh;
+    }
+    aside {
+      width: 245px; flex-shrink: 0; background: var(--sidebar);
+      border-right: 1px solid var(--border); padding: 22px 16px;
+      display: flex; flex-direction: column; gap: 10px;
+    }
+    .brand { font-size: .72rem; letter-spacing: .16em; font-weight: 700; color: var(--muted); }
+    aside h1 { margin: 2px 0 0; font-size: 1.45rem; letter-spacing: -.03em; }
+    .sub { font-size: .82rem; color: var(--muted); margin: 0 0 8px; }
+    nav { display: flex; flex-direction: column; gap: 6px; }
+    nav button {
+      text-align: left; border: 1px solid transparent; background: transparent;
+      color: var(--text); padding: 10px 12px; border-radius: 10px;
+      font-size: .92rem; font-weight: 600; cursor: pointer;
+    }
+    nav button:hover { background: #d8e5cf; }
+    nav button.active { background: var(--primary); color: #fff9e9; }
+    .sys-pill {
+      margin-top: auto; font-size: .76rem; color: var(--muted);
+      background: var(--surface); border: 1px solid var(--border);
+      border-radius: 10px; padding: 10px; line-height: 1.45;
+    }
+    main { flex: 1; padding: 24px 28px; max-width: 1220px; width: 100%; }
+    .view { display: none; }
+    .view.active { display: block; }
+    .hero {
+      background: var(--primary-dark); color: #fff9e9; border-radius: 18px;
+      padding: 24px 26px; margin-bottom: 18px;
+    }
+    .hero h2 { margin: 6px 0 8px; font-size: 1.9rem; }
+    .hero p { margin: 0; color: #e5eddb; line-height: 1.5; max-width: 760px; }
+    .card {
+      background: var(--surface); border: 1px solid var(--border);
+      border-radius: 14px; padding: 16px 18px; margin-bottom: 16px;
+      box-shadow: 0 2px 10px rgba(36,66,42,.04);
+    }
+    .grid { display: grid; gap: 14px; }
+    .g2 { grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); }
+    .g3 { grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); }
+    .g4 { grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); }
+    .metric {
+      background: var(--surface); border: 1px solid var(--border);
+      border-radius: 14px; padding: 14px 16px;
+    }
+    .metric .label { font-size: .78rem; color: var(--muted); font-weight: 600; }
+    .metric .val { font-size: 1.55rem; font-weight: 700; margin-top: 4px; }
+    label { display: block; font-size: .82rem; font-weight: 600; color: var(--muted); margin-bottom: 4px; }
+    input[type="text"], select {
+      width: 100%; padding: 8px 10px; border: 1px solid var(--border);
+      border-radius: 8px; background: #fff; color: var(--text); font-size: .9rem;
+    }
+    input[type="range"] { width: 100%; accent-color: var(--primary); }
+    .btn {
+      border: 1px solid var(--border); background: var(--surface); color: var(--text);
+      padding: 9px 14px; border-radius: 10px; font-weight: 600; cursor: pointer;
+      font-size: .9rem;
+    }
+    .btn.primary { background: var(--primary); color: #fff9e9; border-color: var(--primary); }
+    .btn.primary:hover { background: var(--primary-dark); }
+    .btn:disabled { opacity: .55; cursor: wait; }
+    .row { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+    .tabs { display: flex; gap: 8px; margin-bottom: 12px; }
+    .tabs button.active { background: var(--primary); color: #fff9e9; border-color: var(--primary); }
+    .warn {
+      background: var(--warn-bg); border: 1px solid var(--warn-border);
+      border-radius: 10px; padding: 10px 14px; font-size: .86rem; margin: 10px 0;
+    }
+    .err {
+      background: var(--err-bg); border: 1px solid var(--err-border);
+      border-radius: 10px; padding: 10px 14px; font-size: .88rem; color: #7a1c1c;
+      margin: 10px 0; display: none;
+    }
+    .stream-box {
+      background: #142219; border-radius: 14px; overflow: hidden;
+      min-height: 280px; display: flex; align-items: center; justify-content: center;
+      border: 1px solid var(--border); position: relative;
+    }
+    .stream-box img { width: 100%; max-height: 460px; object-fit: contain; display: block; }
+    .stream-placeholder { color: #c4d69e; font-size: .9rem; padding: 20px; text-align: center; }
+    .img-pair img { width: 100%; border-radius: 10px; border: 1px solid var(--border); }
+    table { width: 100%; border-collapse: collapse; font-size: .88rem; }
+    th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--border); }
+    th { color: var(--muted); font-size: .8rem; text-transform: uppercase; letter-spacing: .04em; }
+    .caption { font-size: .8rem; color: var(--muted); margin-top: 6px; }
+    pre {
+      background: #1b2a21; color: #eef5e8; padding: 12px 14px; border-radius: 10px;
+      overflow-x: auto; font-size: .8rem; line-height: 1.45;
+    }
+    .ctrl-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 10px 14px; }
+    .ctrl-head { display: flex; justify-content: space-between; font-size: .8rem; color: var(--muted); font-weight: 600; }
+    svg.chart { width: 100%; height: 220px; display: block; }
+    .bar-row { margin: 8px 0; }
+    .bar-track { background: #e7efe2; border-radius: 8px; height: 14px; overflow: hidden; }
+    .bar-fill { background: var(--primary); height: 100%; border-radius: 8px; }
+    @media (max-width: 820px) {
+      body { flex-direction: column; }
+      aside { width: 100%; border-right: 0; border-bottom: 1px solid var(--border); }
+      nav { flex-direction: row; flex-wrap: wrap; }
+    }
+  </style>
+</head>
+<body>
+  <aside>
+    <div class="brand">AGRICULTURA DE PRECISIÓN</div>
+    <h1>CoffeeVision Edge</h1>
+    <p class="sub">Modo ultraliviano · Raspberry Pi 4</p>
+    <nav id="nav">
+      <button data-view="detector" class="active">01 · Detector USB / Foto</button>
+      <button data-view="home">02 · Resumen y Dataset</button>
+      <button data-view="training">03 · Entrenamiento</button>
+      <button data-view="evaluation">04 · Evaluación</button>
+      <button data-view="benchmark">05 · Benchmark Edge</button>
+    </nav>
+    <div class="sys-pill" id="sysPill">Cargando estado del sistema…</div>
+  </aside>
+
+  <main>
+    <!-- 01 · DETECTOR -->
+    <section id="view-detector" class="view active">
+      <div class="card">
+        <div class="grid g3">
+          <div>
+            <label for="modelSelect">Modelo local (.pt o ExecuTorch)</label>
+            <select id="modelSelect"></select>
+          </div>
+          <div>
+            <label for="modelPath">Ruta de modelo</label>
+            <input id="modelPath" type="text" />
+          </div>
+          <div>
+            <label for="deviceSelect">Dispositivo</label>
+            <select id="deviceSelect">
+              <option value="cpu" selected>cpu (Raspberry Pi 4)</option>
+              <option value="0">0 (GPU CUDA)</option>
+            </select>
+          </div>
+        </div>
+        <div class="grid g2" style="margin-top:12px;">
+          <div>
+            <div class="ctrl-head"><span>Confianza</span><span id="confVal">0.25</span></div>
+            <input id="confSlider" type="range" min="0.01" max="1.00" step="0.01" value="0.25" />
+          </div>
+          <div>
+            <div class="ctrl-head"><span>IoU de NMS</span><span id="iouVal">0.70</span></div>
+            <input id="iouSlider" type="range" min="0.01" max="1.00" step="0.01" value="0.70" />
+          </div>
+        </div>
+        <div class="caption">Umbrales exploratorios; congélalos en validación antes de la prueba final. Misma ruta `coffeevision.predict` que la CLI.</div>
+      </div>
+
+      <div class="tabs">
+        <button id="tabUsb" class="btn active">Cámara USB (Pi 4)</button>
+        <button id="tabFile" class="btn">Subir archivo</button>
+      </div>
+
+      <div id="detError" class="err"></div>
+
+      <!-- USB CAMERA PANEL -->
+      <div id="panelUsb">
+        <div class="grid g2">
+          <div class="card">
+            <div class="row" style="justify-content:space-between;margin-bottom:10px;">
+              <strong>Vista previa en vivo (sin ejecutar el modelo)</strong>
+              <div class="row">
+                <button id="btnTogglePreview" class="btn">Iniciar cámara</button>
+                <button id="btnCapture" class="btn primary">Capturar foto y analizar</button>
+              </div>
+            </div>
+            <div class="stream-box" id="streamBox">
+              <div class="stream-placeholder" id="streamPlaceholder">
+                Pulsa «Iniciar cámara» para abrir la vista previa MJPEG local (sin ejecutar el modelo).
+              </div>
+              <img id="streamImg" style="display:none;" alt="Vista previa USB en vivo" />
+            </div>
+            <div class="grid g3" style="margin-top:10px;">
+              <div>
+                <label for="camSelect">Dispositivo USB</label>
+                <select id="camSelect"></select>
+              </div>
+              <div>
+                <label for="resSelect">Resolución de captura</label>
+                <select id="resSelect">
+                  <option value="640x480" selected>640 × 480 (rápida Pi 4)</option>
+                  <option value="1280x720">1280 × 720 (HD)</option>
+                  <option value="default">Predeterminada</option>
+                </select>
+              </div>
+              <div>
+                <label for="previewQuality">Fluidez del visor</label>
+                <select id="previewQuality">
+                  <option value="480:55" selected>Fluido (480px · ~15 KB)</option>
+                  <option value="640:65">Nítido (640px · ~25 KB)</option>
+                  <option value="360:45">Ultra ligero (360px)</option>
+                </select>
+              </div>
+            </div>
+            <div class="caption">El modelo YOLO solo corre una vez al pulsar «Capturar foto y analizar» usando el fotograma sin compresión.</div>
+          </div>
+
+          <div class="card">
+            <div class="row" style="justify-content:space-between;margin-bottom:8px;">
+              <strong>Brillo y exposición (hardware V4L2 en vivo)</strong>
+              <button id="btnResetV4l2" class="btn">Restaurar fábrica</button>
+            </div>
+            <div id="v4l2Box" class="ctrl-grid"></div>
+            <hr style="border:0;border-top:1px solid var(--border);margin:14px 0;" />
+            <div class="ctrl-grid">
+              <div>
+                <div class="ctrl-head"><span>Gamma (software)</span><span id="gammaVal">1.00</span></div>
+                <input id="gammaSlider" type="range" min="0.30" max="2.50" step="0.05" value="1.00" />
+              </div>
+              <div>
+                <div class="ctrl-head"><span>Brillo (software)</span><span id="brightVal">1.00</span></div>
+                <input id="brightSlider" type="range" min="0.25" max="2.00" step="0.05" value="1.00" />
+              </div>
+            </div>
+            <div class="caption">Si la cámara se ve blanca/quemada, desactiva Exposición automática y baja Exposición manual.</div>
+          </div>
+        </div>
+      </div>
+
+      <!-- FILE UPLOAD PANEL -->
+      <div id="panelFile" style="display:none;">
+        <div class="card">
+          <div class="row">
+            <input id="fileInput" type="file" accept="image/jpeg,image/png,image/webp" />
+            <button id="btnAnalyzeFile" class="btn primary">Analizar imagen</button>
+          </div>
+          <div class="caption">Formatos locales soportados: JPEG, PNG o WebP (máx. 25 MP). Ideal para fotos de prueba del docente.</div>
+        </div>
+      </div>
+
+      <!-- PREDICTION RESULT -->
+      <div id="resultCard" class="card" style="display:none;">
+        <div class="row" style="justify-content:space-between;margin-bottom:10px;">
+          <strong>Resultado de detección</strong>
+          <div class="row">
+            <button id="btnDownloadJson" class="btn">Descargar JSON</button>
+            <button id="btnDownloadPng" class="btn">Descargar imagen anotada</button>
+          </div>
+        </div>
+        <div class="grid g3" style="margin-bottom:12px;">
+          <div class="metric"><div class="label">Cajas retenidas</div><div class="val" id="resCount">0</div></div>
+          <div class="metric"><div class="label">Tiempo de predicción (UI)</div><div class="val" id="resMs">—</div></div>
+          <div class="metric"><div class="label">Confianza media</div><div class="val" id="resConf">—</div></div>
+        </div>
+        <div class="caption" style="margin-bottom:12px;">
+          Tiempo orientativo de una sola ejecución en interfaz; no sustituye el benchmark oficial en proceso aislado (`coffeevision.py benchmark`).
+        </div>
+        <div class="grid g2 img-pair" style="margin-bottom:12px;">
+          <div>
+            <img id="resOrigImg" alt="Original" />
+            <div class="caption">Imagen original</div>
+          </div>
+          <div>
+            <img id="resAnnImg" alt="Detección" />
+            <div class="caption">Detección del modelo</div>
+          </div>
+        </div>
+        <div id="resEmptyMsg" class="warn" style="display:none;">
+          Sin detecciones retenidas; esto no confirma que la hoja esté sana.
+        </div>
+        <table id="resTable" style="display:none;">
+          <thead><tr><th>Clase</th><th>ID</th><th>Confianza</th><th>xyxy (píxeles originales)</th></tr></thead>
+          <tbody></tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- 02 · HOME & DATASET -->
+    <section id="view-home" class="view">
+      <div class="hero">
+        <div class="brand" style="color:#c4d69e;">DEL CULTIVO AL DATO · COFFEEVISION EDGE</div>
+        <h2>Detección local de daños visibles en hojas de café</h2>
+        <p>YOLO11n (640 × 640) afinado en CoffeeLeaf-CO v2.1.0, ejecutándose 100% local en Raspberry Pi 4 con comparación PyTorch vs. ExecuTorch.</p>
+      </div>
+      <div class="card">
+        <img src="/api/assets/cultivo.svg" style="width:100%;max-height:220px;object-fit:contain;" alt="Paisaje cafetero" />
+        <div class="caption">Prototipo académico de Procesamiento Digital de Imágenes; no constituye diagnóstico fitopatológico.</div>
+      </div>
+      <div class="grid g4" style="margin-bottom:16px;">
+        <div class="metric"><div class="label">Clases objetivo</div><div class="val">3</div></div>
+        <div class="metric"><div class="label">Imágenes oficiales</div><div class="val">2.315</div></div>
+        <div class="metric"><div class="label">YOLO11n (ref.)</div><div class="val">2,6 M / 6,5 GFLOPs</div></div>
+        <div class="metric"><div class="label">Entrada</div><div class="val">640 × 640</div></div>
+      </div>
+      <div class="grid g2">
+        <div class="card">
+          <strong>Distribución oficial CoffeeLeaf-CO v2.1.0 (`split_grouped_v1`)</strong>
+          <div class="bar-row"><div>Train · 1.577 imágenes (68,1%)</div><div class="bar-track"><div class="bar-fill" style="width:68.1%"></div></div></div>
+          <div class="bar-row"><div>Val · 382 imágenes (16,5%)</div><div class="bar-track"><div class="bar-fill" style="width:16.5%;background:var(--accent)"></div></div></div>
+          <div class="bar-row"><div>Test · 356 imágenes (15,4%)</div><div class="bar-track"><div class="bar-fill" style="width:15.4%;background:#607f8c"></div></div></div>
+          <table style="margin-top:10px;">
+            <thead><tr><th>ID</th><th>Clase</th><th>Descripción</th></tr></thead>
+            <tbody>
+              <tr><td>0</td><td>roya</td><td>Roya visible</td></tr>
+              <tr><td>1</td><td>coco</td><td>Daño atribuido a coco</td></tr>
+              <tr><td>2</td><td>minador</td><td>Minador (origen laboratorio Brasil)</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <div class="card">
+          <strong>Estado de artefactos locales</strong>
+          <div id="artifactStatus" style="margin-top:8px;line-height:1.8;font-size:.9rem;"></div>
+          <div class="warn" style="margin-top:12px;">
+            <strong>Auditoría CoffeeLeaf-CO v2.1.0:</strong> 49 de 356 imágenes de test presentan copias transformadas en train/val (excluirlas es prueba de sensibilidad, no independencia). Todas las imágenes de test de <code>minador</code> pertenecen a una componente conectada de 272 imágenes de laboratorio brasileño repartida entre train/val/test.
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 03 · TRAINING -->
+    <section id="view-training" class="view">
+      <div class="grid g4" id="trainKpis" style="margin-bottom:16px;"></div>
+      <div class="caption" style="margin-bottom:14px;">Indicadores de validación del baseline (no son resultados del conjunto test final).</div>
+      <div class="grid g2">
+        <div class="card"><strong>Métricas de validación (mAP50, mAP50–95, P, R)</strong><svg id="chartMap" class="chart"></svg></div>
+        <div class="card"><strong>Box Loss (train vs val)</strong><svg id="chartBox" class="chart"></svg></div>
+        <div class="card"><strong>Cls Loss (train vs val)</strong><svg id="chartCls" class="chart"></svg></div>
+        <div class="card"><strong>DFL Loss (train vs val)</strong><svg id="chartDfl" class="chart"></svg></div>
+      </div>
+    </section>
+
+    <!-- 04 · EVALUATION -->
+    <section id="view-evaluation" class="view">
+      <div class="warn">No ajustar umbrales usando test. La auditoría limita la independencia, especialmente para <code>minador</code>.</div>
+      <div class="card">
+        <strong>Importar salidas JSON de `coffeevision.py evaluate`</strong>
+        <div class="row" style="margin-top:8px;">
+          <input id="evalFiles" type="file" accept=".json,.txt" multiple />
+        </div>
+        <div id="evalReports" style="margin-top:12px;"></div>
+      </div>
+      <div class="grid g2" id="evalPlots"></div>
+    </section>
+
+    <!-- 05 · BENCHMARK -->
+    <section id="view-benchmark" class="view">
+      <div class="card">
+        <strong>Importar mediciones reales de `coffeevision.py benchmark` (PyTorch vs. ExecuTorch)</strong>
+        <div class="row" style="margin-top:8px;">
+          <input id="benchFiles" type="file" accept=".json,.txt" multiple />
+          <select id="benchBaseSelect" style="max-width:340px;display:none;"></select>
+        </div>
+        <div id="benchError" class="err"></div>
+        <div id="benchOutput" style="margin-top:12px;"></div>
+        <pre style="margin-top:14px;">OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 taskset -c 2 \
+  python coffeevision.py benchmark --model runs/yolo11n-baseline/weights/best.pt data/photo.jpg | tail -n 1 > pytorch.json
+OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 taskset -c 2 \
+  python coffeevision.py benchmark --model artifacts/best_executorch_model data/photo.jpg | tail -n 1 > executorch.json</pre>
+        <div class="caption">Cierra este servidor (`Ctrl+C`) antes de correr las mediciones oficiales en la Pi 4 de 1 GB.</div>
+      </div>
+    </section>
+  </main>
+
+  <script>
+    let appStatus = null;
+    let previewOn = false;
+    let lastResult = null;
+    let v4l2Timer = null;
+    let previewTimer = null;
+    let benchRawFiles = [];
+    let currentV4l2Meta = {};
+
+    const $ = (id) => document.getElementById(id);
+
+    function esc(value) {
+      return String(value ?? "").replace(/[&<>"']/g, (ch) => ({
+        "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;",
+      }[ch]));
+    }
+
+    function schedulePreviewRestart() {
+      if (!previewOn) return;
+      clearTimeout(previewTimer);
+      previewTimer = setTimeout(() => { if (previewOn) startPreview(); }, 160);
+    }
+
+    function showErr(id, msg) {
+      const el = $(id);
+      if (!msg) { el.style.display = "none"; el.textContent = ""; return; }
+      el.style.display = "block";
+      el.textContent = msg;
+    }
+
+    async function api(url, opts) {
+      const resp = await fetch(url, opts);
+      const data = await resp.json();
+      if (!resp.ok || data.error) throw new Error(data.error || `HTTP ${resp.status}`);
+      return data;
+    }
+
+    // Navigation
+    document.querySelectorAll("#nav button").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        document.querySelectorAll("#nav button").forEach((b) => b.classList.remove("active"));
+        document.querySelectorAll(".view").forEach((v) => v.classList.remove("active"));
+        btn.classList.add("active");
+        $(`view-${btn.dataset.view}`).classList.add("active");
+        if (btn.dataset.view !== "detector" && previewOn) stopPreview();
+      });
+    });
+
+    // Detector source tabs
+    $("tabUsb").onclick = () => {
+      $("tabUsb").classList.add("active"); $("tabFile").classList.remove("active");
+      $("panelUsb").style.display = "block"; $("panelFile").style.display = "none";
+    };
+    $("tabFile").onclick = () => {
+      $("tabFile").classList.add("active"); $("tabUsb").classList.remove("active");
+      $("panelFile").style.display = "block"; $("panelUsb").style.display = "none";
+      if (previewOn) stopPreview();
+    };
+
+    $("confSlider").oninput = () => $("confVal").textContent = Number($("confSlider").value).toFixed(2);
+    $("iouSlider").oninput = () => $("iouVal").textContent = Number($("iouSlider").value).toFixed(2);
+    $("gammaSlider").oninput = () => { $("gammaVal").textContent = Number($("gammaSlider").value).toFixed(2); schedulePreviewRestart(); };
+    $("brightSlider").oninput = () => { $("brightVal").textContent = Number($("brightSlider").value).toFixed(2); schedulePreviewRestart(); };
+
+    function currentRes() {
+      const v = $("resSelect").value;
+      if (v === "default") return { w: null, h: null };
+      const [w, h] = v.split("x").map(Number);
+      return { w, h };
+    }
+
+    function startPreview() {
+      showErr("detError", "");
+      const cam = $("camSelect").value;
+      const { w, h } = currentRes();
+      const [mw, q] = $("previewQuality").value.split(":");
+      const params = new URLSearchParams({
+        cam, q, mw,
+        gamma: $("gammaSlider").value,
+        brightness: $("brightSlider").value,
+        t: String(Date.now()),
+      });
+      if (w && h) { params.set("w", String(w)); params.set("h", String(h)); }
+      previewOn = true;
+      $("streamPlaceholder").style.display = "none";
+      $("streamImg").style.display = "block";
+      $("streamImg").src = `/api/stream?${params.toString()}`;
+      $("btnTogglePreview").textContent = "Detener cámara";
+    }
+
+    async function stopPreview() {
+      previewOn = false;
+      $("streamImg").removeAttribute("src");
+      $("streamImg").style.display = "none";
+      $("streamPlaceholder").style.display = "block";
+      $("btnTogglePreview").textContent = "Iniciar cámara";
+      try { await fetch("/api/camera/stop", { method: "POST" }); } catch (_) {}
+    }
+
+    window.addEventListener("pagehide", () => {
+      if (previewOn && navigator.sendBeacon) navigator.sendBeacon("/api/camera/stop", "{}");
+    });
+
+    $("btnTogglePreview").onclick = () => previewOn ? stopPreview() : startPreview();
+    $("camSelect").onchange = () => { loadV4l2Controls(); if (previewOn) startPreview(); };
+    $("resSelect").onchange = () => { if (previewOn) startPreview(); };
+    $("previewQuality").onchange = () => { if (previewOn) startPreview(); };
+
+    function scheduleV4l2Update(updates) {
+      clearTimeout(v4l2Timer);
+      v4l2Timer = setTimeout(async () => {
+        try {
+          await api("/api/camera/controls", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ cam: Number($("camSelect").value), controls: updates }),
+          });
+        } catch (err) {
+          showErr("detError", err.message);
+        }
+      }, 90);
+    }
+
+    async function loadV4l2Controls() {
+      const box = $("v4l2Box");
+      box.innerHTML = "<div class='caption'>Leyendo controles de la cámara USB…</div>";
+      try {
+        const res = await api(`/api/camera/controls?cam=${encodeURIComponent($("camSelect").value)}`);
+        currentV4l2Meta = res.controls || {};
+        box.innerHTML = "";
+        const keys = Object.keys(currentV4l2Meta);
+        if (!keys.length) {
+          box.innerHTML = "<div class='caption'>Sin controles V4L2 detectados en esta máquina (usa Gamma/Brillo por software).</div>";
+          return;
+        }
+        const autoKey = res.auto_keys.find((k) => k in currentV4l2Meta);
+        const absKey = res.abs_keys.find((k) => k in currentV4l2Meta);
+
+        let absWrapper = null;
+        if (autoKey) {
+          const info = currentV4l2Meta[autoKey];
+          const div = document.createElement("div");
+          div.style.gridColumn = "1 / -1";
+          const checked = info.value !== 1;
+          div.innerHTML = `<label style="display:flex;align-items:center;gap:8px;cursor:pointer;">
+            <input type="checkbox" id="v4l2Auto" ${checked ? "checked" : ""} />
+            Exposición automática (desactívala para bajar luz quemada)
+          </label>`;
+          box.appendChild(div);
+          const cb = div.querySelector("input");
+          cb.onchange = () => {
+            const val = cb.checked ? 3 : 1;
+            if (absWrapper) absWrapper.style.display = cb.checked ? "none" : "block";
+            scheduleV4l2Update({ [autoKey]: val });
+          };
+        }
+
+        if (absKey) {
+          const info = currentV4l2Meta[absKey];
+          absWrapper = document.createElement("div");
+          absWrapper.style.gridColumn = "1 / -1";
+          const autoCb = $("v4l2Auto");
+          if (autoCb && autoCb.checked) absWrapper.style.display = "none";
+          absWrapper.innerHTML = `<div class="ctrl-head"><span>Exposición manual</span><span id="val_${absKey}">${info.value}</span></div>
+            <input type="range" min="${info.min}" max="${info.max}" step="${Math.max(1, info.step || 1)}" value="${info.value}" />`;
+          box.appendChild(absWrapper);
+          const slider = absWrapper.querySelector("input");
+          slider.oninput = () => {
+            $(`val_${absKey}`).textContent = slider.value;
+            const payload = { [absKey]: Number(slider.value) };
+            if (autoKey) payload[autoKey] = 1;
+            scheduleV4l2Update(payload);
+          };
+        }
+
+        for (const [name, label] of res.slider_meta) {
+          if (!(name in currentV4l2Meta)) continue;
+          const info = currentV4l2Meta[name];
+          if (info.min === undefined || info.max === undefined) continue;
+          const div = document.createElement("div");
+          div.innerHTML = `<div class="ctrl-head"><span>${label}</span><span id="val_${name}">${info.value}</span></div>
+            <input type="range" min="${info.min}" max="${info.max}" step="${Math.max(1, info.step || 1)}" value="${info.value}" />`;
+          box.appendChild(div);
+          const slider = div.querySelector("input");
+          slider.oninput = () => {
+            $(`val_${name}`).textContent = slider.value;
+            scheduleV4l2Update({ [name]: Number(slider.value) });
+          };
+        }
+      } catch (err) {
+        box.innerHTML = `<div class='caption'>${esc(err.message)}</div>`;
+      }
+    }
+
+    $("btnResetV4l2").onclick = async () => {
+      try {
+        await api("/api/camera/controls", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ cam: Number($("camSelect").value), reset: true }),
+        });
+        await loadV4l2Controls();
+      } catch (err) {
+        showErr("detError", err.message);
+      }
+    };
+
+    function renderResult(res) {
+      lastResult = res;
+      $("resultCard").style.display = "block";
+      $("resCount").textContent = String(res.detections.length);
+      $("resMs").textContent = `${res.ms} ms`;
+      if (res.detections.length) {
+        const avg = res.detections.reduce((a, b) => a + b.confidence, 0) / res.detections.length;
+        $("resConf").textContent = `${(avg * 100).toFixed(1)}%`;
+      } else {
+        $("resConf").textContent = "—";
+      }
+      $("resOrigImg").src = `data:image/jpeg;base64,${res.original_b64}`;
+      $("resAnnImg").src = `data:image/png;base64,${res.annotated_b64}`;
+
+      const tbody = $("resTable").querySelector("tbody");
+      tbody.innerHTML = "";
+      if (res.detections.length) {
+        $("resEmptyMsg").style.display = "none";
+        $("resTable").style.display = "table";
+        for (const d of res.detections) {
+          const tr = document.createElement("tr");
+          tr.innerHTML = `<td><strong>${esc(d.class_name)}</strong></td><td>${esc(d.class_id)}</td><td>${(d.confidence * 100).toFixed(1)}%</td><td>[${d.xyxy.map((v) => Number(v).toFixed(1)).join(", ")}]</td>`;
+          tbody.appendChild(tr);
+        }
+      } else {
+        $("resEmptyMsg").style.display = "block";
+        $("resTable").style.display = "none";
+      }
+    }
+
+    $("btnCapture").onclick = async () => {
+      showErr("detError", "");
+      const btn = $("btnCapture");
+      btn.disabled = true; btn.textContent = "Analizando…";
+      try {
+        const { w, h } = currentRes();
+        const res = await api("/api/capture", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            cam: Number($("camSelect").value),
+            width: w, height: h,
+            gamma: Number($("gammaSlider").value),
+            brightness: Number($("brightSlider").value),
+            model: $("modelPath").value.trim(),
+            confidence: Number($("confSlider").value),
+            nms_iou: Number($("iouSlider").value),
+            device: $("deviceSelect").value,
+          }),
+        });
+        renderResult(res);
+      } catch (err) {
+        showErr("detError", err.message);
+      } finally {
+        btn.disabled = false; btn.textContent = "Capturar foto y analizar";
+      }
+    };
+
+    $("btnAnalyzeFile").onclick = async () => {
+      showErr("detError", "");
+      const file = $("fileInput").files[0];
+      if (!file) { showErr("detError", "Selecciona una fotografía primero."); return; }
+      const btn = $("btnAnalyzeFile");
+      btn.disabled = true; btn.textContent = "Analizando…";
+      try {
+        const dataUrl = await new Promise((resolve, reject) => {
+          const r = new FileReader();
+          r.onload = () => resolve(r.result);
+          r.onerror = reject;
+          r.readAsDataURL(file);
+        });
+        const res = await api("/api/predict", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            image_b64: dataUrl,
+            model: $("modelPath").value.trim(),
+            confidence: Number($("confSlider").value),
+            nms_iou: Number($("iouSlider").value),
+            device: $("deviceSelect").value,
+          }),
+        });
+        renderResult(res);
+      } catch (err) {
+        showErr("detError", err.message);
+      } finally {
+        btn.disabled = false; btn.textContent = "Analizar imagen";
+      }
+    };
+
+    $("btnDownloadJson").onclick = () => {
+      if (!lastResult) return;
+      const payload = { width: lastResult.width, height: lastResult.height, detections: lastResult.detections };
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" }));
+      a.download = "detections.json"; a.click();
+    };
+    $("btnDownloadPng").onclick = () => {
+      if (!lastResult) return;
+      const a = document.createElement("a");
+      a.href = `data:image/png;base64,${lastResult.annotated_b64}`;
+      a.download = "prediction.png"; a.click();
+    };
+
+    // Offline SVG line charts for training metrics
+    function drawLineChart(svgId, rows, series) {
+      const svg = $(svgId);
+      if (!rows.length) { svg.innerHTML = `<text x="16" y="32" fill="#52714c" font-size="13">Sin datos de results.csv</text>`; return; }
+      const W = 520, H = 220, pad = { l: 42, r: 14, t: 22, b: 26 };
+      const epochs = rows.map((r) => r.epoch);
+      const minX = Math.min(...epochs), maxX = Math.max(...epochs) || 1;
+      let vals = [];
+      for (const s of series) for (const r of rows) if (typeof r[s.key] === "number") vals.push(r[s.key]);
+      if (!vals.length) return;
+      const minY = Math.min(0, ...vals), maxY = Math.max(...vals) * 1.05 || 1;
+      const sx = (x) => pad.l + ((x - minX) / Math.max(1, maxX - minX)) * (W - pad.l - pad.r);
+      const sy = (y) => H - pad.b - ((y - minY) / Math.max(1e-6, maxY - minY)) * (H - pad.t - pad.b);
+
+      let out = `<svg viewBox="0 0 ${W} ${H}" width="100%" height="100%">`;
+      for (let i = 0; i <= 4; i++) {
+        const yv = minY + (i / 4) * (maxY - minY);
+        const yp = sy(yv).toFixed(1);
+        out += `<line x1="${pad.l}" y1="${yp}" x2="${W - pad.r}" y2="${yp}" stroke="#e2eadc" />`;
+        out += `<text x="4" y="${Number(yp) + 4}" font-size="10" fill="#52714c">${yv.toFixed(2)}</text>`;
+      }
+      let lx = pad.l;
+      for (const s of series) {
+        const pts = rows.filter((r) => typeof r[s.key] === "number").map((r) => `${sx(r.epoch).toFixed(1)},${sy(r[s.key]).toFixed(1)}`).join(" ");
+        out += `<polyline fill="none" stroke="${s.color}" stroke-width="2.2" points="${pts}" />`;
+        out += `<rect x="${lx}" y="4" width="10" height="10" rx="2" fill="${s.color}" />`;
+        out += `<text x="${lx + 14}" y="13" font-size="11" fill="#243b2d">${s.label}</text>`;
+        lx += s.label.length * 7 + 28;
+      }
+      out += `<text x="${W / 2}" y="${H - 6}" font-size="10" fill="#52714c" text-anchor="middle">Época (${minX}–${maxX})</text></svg>`;
+      svg.outerHTML = out.replace("<svg ", `<svg id="${svgId}" class="chart" `);
+    }
+
+    // Evaluation & Benchmark JSON uploaders
+    $("evalFiles").onchange = async (e) => {
+      const files = await Promise.all([...e.target.files].map(async (f) => ({ name: f.name, content: await f.text() })));
+      const box = $("evalReports");
+      box.innerHTML = "";
+      try {
+        const res = await api("/api/reports/evaluate", {
+          method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ files }),
+        });
+        for (const r of res.reports) {
+          const d = r.data;
+          const rows = Object.entries(d.per_class || {}).map(([cls, v]) =>
+            `<tr><td>${esc(cls)}</td><td>${esc(v.instances)}</td><td>${v.ap50 == null ? "N/D" : (v.ap50 * 100).toFixed(2) + "%"}</td><td>${v.ap50_95 == null ? "N/D" : (v.ap50_95 * 100).toFixed(2) + "%"}</td></tr>`
+          ).join("");
+          box.innerHTML += `<div class="card"><strong>${esc(r.name)} · split: ${esc(d.split)}</strong>
+            <div class="grid g2" style="margin:8px 0;">
+              <div class="metric"><div class="label">mAP50</div><div class="val">${d.map50 == null ? "N/D" : (d.map50 * 100).toFixed(2) + "%"}</div></div>
+              <div class="metric"><div class="label">mAP50–95</div><div class="val">${d.map50_95 == null ? "N/D" : (d.map50_95 * 100).toFixed(2) + "%"}</div></div>
+            </div>
+            <table><thead><tr><th>Clase</th><th>Instancias</th><th>AP50</th><th>AP50–95</th></tr></thead><tbody>${rows}</tbody></table>
+            <pre style="margin-top:8px;">${esc(JSON.stringify(d.background, null, 2))}</pre></div>`;
+        }
+      } catch (err) {
+        box.innerHTML = `<div class="err" style="display:block;">${esc(err.message)}</div>`;
+      }
+    };
+
+    async function renderBenchmark(baseIndex = 0) {
+      showErr("benchError", "");
+      if (!benchRawFiles.length) return;
+      try {
+        const res = await api("/api/reports/benchmark", {
+          method: "POST", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ files: benchRawFiles, base_index: baseIndex }),
+        });
+        const sel = $("benchBaseSelect");
+        sel.style.display = res.rows.length >= 2 ? "inline-block" : "none";
+        sel.innerHTML = res.rows.map((r, i) => `<option value="${i}" ${i === res.base_index ? "selected" : ""}>Base: #${i + 1} · ${esc(r.Informe)}</option>`).join("");
+
+        let html = `<table><thead><tr><th>Informe</th><th>Backend</th><th>Mediana (ms)</th><th>p95 (ms)</th><th>RSS pico (MiB)</th><th>Artefacto (MiB)</th></tr></thead><tbody>` +
+          res.rows.map((r) => `<tr><td>${esc(r.Informe)}</td><td>${esc(r.Backend)}</td><td>${Number(r["Mediana (ms)"]).toFixed(1)}</td><td>${Number(r["p95 (ms)"]).toFixed(1)}</td><td>${Number(r["RSS pico (MiB)"]).toFixed(1)}</td><td>${Number(r["Artefacto (MiB)"]).toFixed(2)}</td></tr>`).join("") +
+          `</tbody></table>`;
+
+        const fmtPct = (v) => (v == null ? "—" : `${v}%`);
+        if (res.reductions.length) {
+          html += `<h4 style="margin:14px 0 6px;">Reducción relativa: (Referencia − Comparado) / Referencia × 100</h4>
+            <table><thead><tr><th>Comparado</th><th>Mediana (%)</th><th>p95 (%)</th><th>RSS pico (%)</th><th>Artefacto (%)</th></tr></thead><tbody>` +
+            res.reductions.map((r) => `<tr><td>${esc(r.Comparado)}</td><td>${fmtPct(r["Mediana (ms)"])}</td><td>${fmtPct(r["p95 (ms)"])}</td><td>${fmtPct(r["RSS pico (MiB)"])}</td><td>${fmtPct(r["Artefacto (MiB)"])}</td></tr>`).join("") +
+            `</tbody></table>`;
+        }
+        $("benchOutput").innerHTML = html;
+      } catch (err) {
+        showErr("benchError", err.message);
+      }
+    }
+
+    $("benchFiles").onchange = async (e) => {
+      benchRawFiles = await Promise.all([...e.target.files].map(async (f) => ({ name: f.name, content: await f.text() })));
+      await renderBenchmark(0);
+    };
+    $("benchBaseSelect").onchange = () => renderBenchmark(Number($("benchBaseSelect").value));
+
+    async function bootstrap() {
+      appStatus = await api("/api/status");
+      const mem = appStatus.memory ? `${appStatus.memory.available_mib} / ${appStatus.memory.total_mib} MiB RAM libre` : appStatus.platform;
+      $("sysPill").innerHTML = `<strong>${appStatus.arch}</strong> · ${mem}<br/>Modo ultraliviano (1 puerto)`;
+
+      const mSel = $("modelSelect");
+      mSel.innerHTML = "";
+      for (const m of appStatus.models) {
+        const opt = document.createElement("option");
+        opt.value = m.path; opt.textContent = `${m.label} (${m.backend})`;
+        mSel.appendChild(opt);
+      }
+      const customOpt = document.createElement("option");
+      customOpt.value = ""; customOpt.textContent = "Ruta personalizada…";
+      mSel.appendChild(customOpt);
+      $("modelPath").value = appStatus.models[0] ? appStatus.models[0].path : "runs/yolo11n-baseline/weights/best.pt";
+      mSel.onchange = () => { if (mSel.value) $("modelPath").value = mSel.value; };
+
+      $("confSlider").value = appStatus.config.confidence;
+      $("confVal").textContent = appStatus.config.confidence.toFixed(2);
+      $("iouSlider").value = appStatus.config.nms_iou;
+      $("iouVal").textContent = appStatus.config.nms_iou.toFixed(2);
+
+      const cSel = $("camSelect");
+      cSel.innerHTML = appStatus.cameras.map((i) => `<option value="${i}">Cámara ${i} (/dev/video${i})</option>`).join("");
+
+      const a = appStatus.artifacts;
+      $("artifactStatus").innerHTML = [
+        ["Checkpoint baseline (.pt)", a.baseline_pt],
+        ["Exportación ExecuTorch (.pte)", a.executorch],
+        ["Historial results.csv", a.results_csv],
+        ["Replay epoch-map.csv", a.epoch_map_csv],
+      ].map(([k, ok]) => `<div>${k}: <strong>${ok ? "Disponible" : "Pendiente"}</strong></div>`).join("");
+
+      loadV4l2Controls();
+
+      const metrics = await api("/api/metrics");
+      if (metrics.results.length) {
+        const last = metrics.results[metrics.results.length - 1];
+        const kpis = [
+          ["mAP50", last["metrics/mAP50(B)"]],
+          ["mAP50–95", last["metrics/mAP50-95(B)"]],
+          ["Precisión", last["metrics/precision(B)"]],
+          ["Recall", last["metrics/recall(B)"]],
+        ];
+        $("trainKpis").innerHTML = kpis.map(([l, v]) =>
+          `<div class="metric"><div class="label">${esc(l)} (época ${esc(last.epoch)})</div><div class="val">${typeof v === "number" ? (v * 100).toFixed(2) + "%" : "—"}</div></div>`
+        ).join("");
+      }
+      drawLineChart("chartMap", metrics.results, [
+        { key: "metrics/mAP50(B)", label: "mAP50", color: "#326a45" },
+        { key: "metrics/mAP50-95(B)", label: "mAP50-95", color: "#b78342" },
+        { key: "metrics/precision(B)", label: "Precisión", color: "#607f8c" },
+        { key: "metrics/recall(B)", label: "Recall", color: "#945c49" },
+      ]);
+      drawLineChart("chartBox", metrics.results, [
+        { key: "train/box_loss", label: "Train", color: "#326a45" },
+        { key: "val/box_loss", label: "Val", color: "#b78342" },
+      ]);
+      drawLineChart("chartCls", metrics.results, [
+        { key: "train/cls_loss", label: "Train", color: "#326a45" },
+        { key: "val/cls_loss", label: "Val", color: "#b78342" },
+      ]);
+      drawLineChart("chartDfl", metrics.results, [
+        { key: "train/dfl_loss", label: "Train", color: "#326a45" },
+        { key: "val/dfl_loss", label: "Val", color: "#b78342" },
+      ]);
+
+      $("evalPlots").innerHTML = metrics.plots.map((name) =>
+        `<div class="card"><strong>${name}</strong><img src="/api/assets/${name}" style="width:100%;margin-top:8px;border-radius:8px;" alt="${name}" /></div>`
+      ).join("");
+    }
+
+    bootstrap().catch((err) => showErr("detError", err.message));
+  </script>
+</body>
+</html>

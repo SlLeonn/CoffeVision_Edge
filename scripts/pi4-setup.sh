@@ -3,6 +3,15 @@ set -euo pipefail
 
 cd "$(dirname "$0")/.."
 
+WITH_EXECUTORCH=1
+WITH_STREAMLIT=0
+for arg in "$@"; do
+  case "$arg" in
+    --no-executorch) WITH_EXECUTORCH=0 ;;
+    --with-streamlit) WITH_STREAMLIT=1 ;;
+  esac
+done
+
 echo "=== CoffeeVision Edge · Raspberry Pi 4 setup ==="
 ARCH="$(uname -m)"
 if [ "$ARCH" != "aarch64" ]; then
@@ -45,24 +54,28 @@ mkdir -p "$PIP_TMP"
 trap 'rm -rf "$PIP_TMP"' EXIT
 export TMPDIR="$PIP_TMP"
 
-PIP_OPTS=(--no-cache-dir --timeout 120 --retries 15 --resume-retries 15)
-python -m pip install "${PIP_OPTS[@]}" --upgrade pip
+BASE_PIP_OPTS=(--no-cache-dir --timeout 120 --retries 15)
+python -m pip install "${BASE_PIP_OPTS[@]}" --upgrade pip
+PIP_OPTS=("${BASE_PIP_OPTS[@]}" --resume-retries 15)
 
 echo "[4/5] Instalando PyTorch CPU (evita /tmp pequeño y librerías CUDA en la Pi 4)..."
 if ! python -m pip install "${PIP_OPTS[@]}" "torch==2.15.0" "torchvision==0.29.2" --index-url https://download.pytorch.org/whl/cpu; then
   echo "Aviso: no se encontró wheel CPU en download.pytorch.org; continuando con requirements..."
 fi
 
-if [ "${1:-}" = "--no-executorch" ]; then
+if [ "$WITH_EXECUTORCH" = "0" ]; then
   python -m pip install "${PIP_OPTS[@]}" --extra-index-url https://download.pytorch.org/whl/cpu -r requirements.txt
 else
   python -m pip install "${PIP_OPTS[@]}" --extra-index-url https://download.pytorch.org/whl/cpu -r requirements-executorch.txt
 fi
-python -m pip install "${PIP_OPTS[@]}" -r requirements-dashboard.txt
+
+if [ "$WITH_STREAMLIT" = "1" ]; then
+  python -m pip install "${PIP_OPTS[@]}" -r requirements-dashboard.txt
+fi
 
 echo "[5/5] Verificando entorno y pruebas rápidas..."
 python -m pip check
-python -m unittest tests/test_dashboard.py tests/test_inference.py -v
+python -m unittest tests/test_dashboard.py tests/test_edge_app.py tests/test_inference.py -v
 
 echo ""
 echo "Dispositivos de video detectados:"
@@ -73,5 +86,5 @@ echo "=== Listo ==="
 if [ "$NEED_RELOGIN" = "1" ]; then
   echo "IMPORTANTE: cierra y vuelve a abrir la sesión SSH (o reinicia) para activar permisos de cámara USB."
 fi
-echo "Para arrancar la interfaz ejecuta:"
+echo "Para arrancar la interfaz ultraliviana ejecuta:"
 echo "  ./scripts/pi4-run.sh"

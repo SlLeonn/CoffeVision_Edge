@@ -325,6 +325,72 @@ class DashboardPathsAndReports(unittest.TestCase):
             ["--set-ctrl=auto_exposure=1", "--set-ctrl=exposure_time_absolute=40", "--set-ctrl=brightness=-10"],
         )
 
+        # Reject invalid or comma-injected control keys and negative camera indices.
+        with self.assertRaises(ValueError):
+            inference.set_v4l2_controls(0, {"brightness=1,gain": 5}, runner=fake_runner)
+        with self.assertRaises(ValueError):
+            inference.set_v4l2_controls(-1, {"brightness": 0}, runner=fake_runner)
+
+    def test_usb_stream_releases_on_warmup_error_and_caches_jpeg_per_frame(self):
+        released = []
+
+        class FailingWarmupCap:
+            def isOpened(self):
+                return True
+
+            def set(self, prop, value):
+                return True
+
+            def read(self):
+                raise RuntimeError("usb disconnect during warmup")
+
+            def release(self):
+                released.append("warmup_fail")
+
+        stream = inference.UsbCameraStream(frame_interval=0.5)
+        with self.assertRaises(RuntimeError):
+            stream.start(
+                0,
+                cv2_module=SimpleNamespace(CAP_V4L2=200, VideoCapture=lambda idx, *a: FailingWarmupCap()),
+            )
+        self.assertEqual(released, ["warmup_fail"])
+
+        encode_calls = []
+
+        class StaticCap:
+            def isOpened(self):
+                return True
+
+            def set(self, prop, value):
+                return True
+
+            def read(self):
+                return True, "static_bgr"
+
+            def release(self):
+                released.append("static")
+
+        def counting_imencode(ext, frame, params):
+            encode_calls.append(frame)
+            return True, SimpleNamespace(tobytes=lambda: b"cached_jpg")
+
+        fake_cv2 = SimpleNamespace(
+            CAP_V4L2=200,
+            IMWRITE_JPEG_QUALITY=1,
+            VideoCapture=lambda idx, *a: StaticCap(),
+            imencode=counting_imencode,
+        )
+        stream2 = inference.UsbCameraStream(frame_interval=5.0)
+        try:
+            stream2.start(0, cv2_module=fake_cv2)
+            a = stream2.latest_jpeg(quality=55, max_width=480)
+            b = stream2.latest_jpeg(quality=55, max_width=480)
+            self.assertEqual(a, b"cached_jpg")
+            self.assertEqual(b, b"cached_jpg")
+            self.assertEqual(len(encode_calls), 1)
+        finally:
+            stream2.stop()
+
     def test_mjpeg_preview_server_streams_frames_on_loopback(self):
         import json
         from urllib.request import urlopen

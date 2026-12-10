@@ -8,7 +8,7 @@ import re
 import shutil
 import subprocess
 from tempfile import TemporaryDirectory
-from threading import Event, Lock, RLock, Thread
+from threading import Condition, Event, Lock, RLock, Thread
 import time
 
 from .reports import validate_model_path
@@ -16,6 +16,7 @@ from .reports import validate_model_path
 _CTRL_LINE_RE = re.compile(
     r"^\s*([a-z0-9_]+)\s+0x[0-9a-f]+\s+\((int|bool|menu)\)\s*:\s*(.*)$"
 )
+_CTRL_NAME_RE = re.compile(r"^[a-z0-9_]+$")
 _KV_RE = re.compile(r"\b(min|max|step|default|value)=(-?\d+)")
 
 EXPOSURE_AUTO_KEYS = ("auto_exposure", "exposure_auto")
@@ -127,9 +128,17 @@ def list_v4l2_controls(camera_index, runner=subprocess.run):
 
 def set_v4l2_controls(camera_index, controls, runner=subprocess.run):
     """Apply V4L2 controls in safe order (auto_exposure before exposure_time_absolute)."""
-    if not controls or platform.system() != "Linux" or shutil.which("v4l2-ctl") is None:
+    idx = int(camera_index)
+    if idx < 0:
+        raise ValueError(f"Índice de cámara inválido: {idx}")
+    if not controls:
         return False
-    dev = f"/dev/video{int(camera_index)}"
+    for key in controls:
+        if not isinstance(key, str) or not _CTRL_NAME_RE.fullmatch(key):
+            raise ValueError(f"Nombre de control V4L2 inválido: {key!r}")
+    if platform.system() != "Linux" or shutil.which("v4l2-ctl") is None:
+        return False
+    dev = f"/dev/video{idx}"
     ordered = []
     for key in EXPOSURE_AUTO_KEYS:
         if key in controls:
@@ -189,6 +198,8 @@ def _open_usb_capture(idx, width, height, cv2):
         cap.set(cv2.CAP_PROP_FOURCC, cv2.VideoWriter_fourcc(*"MJPG"))
     if hasattr(cv2, "CAP_PROP_BUFFERSIZE"):
         cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)
+    if hasattr(cv2, "CAP_PROP_FPS"):
+        cap.set(cv2.CAP_PROP_FPS, 15)
     if width is not None and height is not None:
         cap.set(cv2.CAP_PROP_FRAME_WIDTH, int(width))
         cap.set(cv2.CAP_PROP_FRAME_HEIGHT, int(height))
@@ -225,19 +236,39 @@ def capture_usb_photo(camera_index=0, width=None, height=None, warmup_frames=8, 
 class UsbCameraStream:
     """Lightweight background reader for a local USB viewfinder (no model inference)."""
 
-    def __init__(self, frame_interval=0.05):
+    def __init__(self, frame_interval=0.04):
         self._frame_interval = frame_interval
         self._lock = Lock()
+        self._cond = Condition(self._lock)
         self._stop = Event()
         self._thread = None
         self._settings = None
         self._cv2 = None
         self._latest_bgr = None
+        self._frame_seq = 0
+        self._jpeg_cache_key = None
+        self._jpeg_cache_bytes = None
         self._error = None
 
     @property
     def is_running(self):
         return self._thread is not None and self._thread.is_alive()
+
+    @property
+    def active_settings(self):
+        with self._lock:
+            return self._settings
+
+    @property
+    def frame_seq(self):
+        with self._lock:
+            return self._frame_seq
+
+    def wait_for_frame(self, last_seq, timeout=1.0):
+        with self._cond:
+            if self._frame_seq == last_seq and self.is_running:
+                self._cond.wait(timeout=timeout)
+            return self._frame_seq
 
     def start(self, camera_index=0, width=None, height=None, cv2_module=None):
         settings = (int(camera_index), width, height)
@@ -253,62 +284,92 @@ class UsbCameraStream:
             cv2 = _cv2
 
         cap = _open_usb_capture(settings[0], width, height, cv2)
-        self._stop.clear()
-        with self._lock:
-            self._settings = settings
-            self._cv2 = cv2
-            self._latest_bgr = None
-            self._error = None
+        try:
+            self._stop.clear()
+            with self._lock:
+                self._settings = settings
+                self._cv2 = cv2
+                self._latest_bgr = None
+                self._jpeg_cache_key = None
+                self._jpeg_cache_bytes = None
+                self._error = None
 
-        # Discard a few initial frames so sensor auto-exposure settles before first display.
-        for _ in range(4):
-            ok, frame = cap.read()
-            if ok and frame is not None:
-                with self._lock:
-                    self._latest_bgr = frame
+            # Discard a few initial frames so sensor auto-exposure settles before first display.
+            for _ in range(4):
+                ok, frame = cap.read()
+                if ok and frame is not None:
+                    with self._cond:
+                        self._latest_bgr = frame
+                        self._frame_seq += 1
+                        self._jpeg_cache_key = None
+                        self._cond.notify_all()
 
-        def reader():
-            try:
-                while not self._stop.is_set():
-                    ok_f, bgr = cap.read()
-                    if ok_f and bgr is not None:
-                        with self._lock:
-                            self._latest_bgr = bgr
-                            self._error = None
-                    else:
-                        with self._lock:
-                            self._error = f"La cámara USB {settings[0]} dejó de entregar fotogramas."
-                        time.sleep(0.2)
-                    time.sleep(self._frame_interval)
-            except Exception as exc:
-                with self._lock:
-                    self._error = str(exc)
-            finally:
-                cap.release()
+            def reader():
+                try:
+                    while not self._stop.is_set():
+                        ok_f, bgr = cap.read()
+                        if ok_f and bgr is not None:
+                            with self._cond:
+                                self._latest_bgr = bgr
+                                self._frame_seq += 1
+                                self._jpeg_cache_key = None
+                                self._error = None
+                                self._cond.notify_all()
+                        else:
+                            with self._cond:
+                                self._error = f"La cámara USB {settings[0]} dejó de entregar fotogramas."
+                                self._cond.notify_all()
+                            time.sleep(0.2)
+                        if self._frame_interval > 0:
+                            time.sleep(self._frame_interval)
+                except Exception as exc:
+                    with self._cond:
+                        self._error = str(exc)
+                        self._cond.notify_all()
+                finally:
+                    cap.release()
 
-        t = Thread(target=reader, name="coffeevision-usb-preview", daemon=True)
-        self._thread = t
-        t.start()
+            t = Thread(target=reader, name="coffeevision-usb-preview", daemon=True)
+            self._thread = t
+            t.start()
+        except Exception:
+            cap.release()
+            with self._cond:
+                self._thread = None
+                self._settings = None
+                self._latest_bgr = None
+                self._jpeg_cache_key = None
+                self._jpeg_cache_bytes = None
+            raise
 
     def stop(self):
         self._stop.set()
+        with self._cond:
+            self._cond.notify_all()
         t = self._thread
         if t is not None and t.is_alive():
             t.join(timeout=2.0)
-        with self._lock:
+        with self._cond:
             self._thread = None
             self._settings = None
             self._latest_bgr = None
+            self._jpeg_cache_key = None
+            self._jpeg_cache_bytes = None
             self._error = None
+            self._cond.notify_all()
 
     def latest_error(self):
         with self._lock:
             return self._error
 
-    def latest_jpeg(self, quality=65, max_width=640, gamma=1.0, brightness=1.0):
+    def latest_jpeg(self, quality=55, max_width=480, gamma=1.0, brightness=1.0):
+        cache_key = (int(quality), int(max_width), round(float(gamma), 2), round(float(brightness), 2))
         with self._lock:
             bgr = self._latest_bgr
             cv2 = self._cv2
+            seq = self._frame_seq
+            if self._jpeg_cache_key == (seq, cache_key) and self._jpeg_cache_bytes is not None:
+                return self._jpeg_cache_bytes
         if bgr is None or cv2 is None:
             return None
         frame = bgr
@@ -323,12 +384,18 @@ class UsbCameraStream:
             adjusted = apply_image_adjustments(Image.fromarray(rgb), gamma=gamma, brightness=brightness)
             buf = BytesIO()
             adjusted.save(buf, format="JPEG", quality=int(quality))
-            return buf.getvalue()
-        params = [int(cv2.IMWRITE_JPEG_QUALITY), int(quality)] if hasattr(cv2, "IMWRITE_JPEG_QUALITY") else []
-        ok, buf = cv2.imencode(".jpg", frame, params)
-        if not ok:
-            return None
-        return buf.tobytes()
+            encoded = buf.getvalue()
+        else:
+            params = [int(cv2.IMWRITE_JPEG_QUALITY), int(quality)] if hasattr(cv2, "IMWRITE_JPEG_QUALITY") else []
+            ok, buf = cv2.imencode(".jpg", frame, params)
+            if not ok:
+                return None
+            encoded = buf.tobytes()
+        with self._lock:
+            if self._frame_seq == seq:
+                self._jpeg_cache_key = (seq, cache_key)
+                self._jpeg_cache_bytes = encoded
+        return encoded
 
     def capture_rgb(self, *, gamma=1.0, brightness=1.0):
         with self._lock:

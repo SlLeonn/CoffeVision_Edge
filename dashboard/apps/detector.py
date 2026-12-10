@@ -3,7 +3,6 @@ from collections import Counter
 import hashlib
 from io import BytesIO
 import json
-import os
 from pathlib import Path
 
 import pandas as pd
@@ -17,7 +16,6 @@ from utils.inference import (
     apply_image_adjustments,
     capture_usb_photo,
     engine,
-    frame_predict,
     get_usb_preview,
     list_usb_video_devices,
     list_v4l2_controls,
@@ -241,7 +239,7 @@ def app():
 
     mode = st.radio(
         "Fuente",
-        ["Archivo", "Cámara USB (Pi 4)", "Captura navegador", "Cámara en vivo (WebRTC)"],
+        ["Archivo", "Cámara USB (Pi 4)", "Captura navegador"],
         horizontal=True,
     )
 
@@ -331,70 +329,6 @@ def app():
         st.subheader("Fotografía capturada")
         image, raw_bytes = usb_data
         _run_photo_flow(image, raw_bytes, path, cfg, device, auto_run=captured_now and auto_analyze)
-        return
-
-    if mode == "Cámara en vivo (WebRTC)":
-        st.info(
-            "Modo opcional local que usa la cámara del navegador sin servidores externos. "
-            "En Raspberry Pi 4 con cámara USB usa «Cámara USB (Pi 4)» para seguir el flujo oficial de fotografía local."
-        )
-        ice = []
-        if (
-            os.getenv("COFFEEVISION_TURN_URL")
-            and os.getenv("COFFEEVISION_TURN_USER")
-            and os.getenv("COFFEEVISION_TURN_PASSWORD")
-        ):
-            ice.append({
-                "urls": [os.environ["COFFEEVISION_TURN_URL"]],
-                "username": os.environ["COFFEEVISION_TURN_USER"],
-                "credential": os.environ["COFFEEVISION_TURN_PASSWORD"],
-            })
-        try:
-            valid_path = validate_model_path(path)
-            stamp = model_stamp(valid_path)
-        except ValueError as exc:
-            st.warning(str(exc))
-            return
-        try:
-            from streamlit_webrtc import WebRtcMode, webrtc_streamer
-            import av
-            import cv2
-        except ModuleNotFoundError:
-            st.warning(
-                "El modo WebRTC es opcional y no está instalado (`streamlit-webrtc` / `av`). "
-                "Usa «Cámara USB (Pi 4)» o instala `python -m pip install streamlit-webrtc` si lo necesitas."
-            )
-            return
-        try:
-            model, lock = engine(str(valid_path.resolve()), stamp)
-
-            def callback(frame):
-                bgr = frame.to_ndarray(format="bgr24")
-                try:
-                    out, data, ms = frame_predict(model, lock, bgr, cfg, device)
-                    text = f"Detecciones: {len(data['detections'])} | {ms:.0f} ms | {1000 / max(ms, 0.001):.1f} FPS proc."
-                    cv2.rectangle(out, (0, 0), (min(out.shape[1], 570), 32), (25, 45, 25), -1)
-                    cv2.putText(out, text, (7, 22), cv2.FONT_HERSHEY_SIMPLEX, 0.55, (255, 255, 255), 1, cv2.LINE_AA)
-                except Exception:
-                    out = bgr.copy()
-                    cv2.putText(out, "ERROR DE INFERENCIA", (10, 30), cv2.FONT_HERSHEY_SIMPLEX, 0.7, (0, 0, 255), 2)
-                return av.VideoFrame.from_ndarray(out, format="bgr24")
-
-            key = hashlib.sha256(str((valid_path, cfg, device)).encode()).hexdigest()[:16]
-            webrtc_streamer(
-                key="coffee-" + key,
-                mode=WebRtcMode.SENDRECV,
-                video_frame_callback=callback,
-                media_stream_constraints={
-                    "video": {"width": {"ideal": 640}, "height": {"ideal": 480}, "frameRate": {"ideal": 10, "max": 15}},
-                    "audio": False,
-                },
-                rtc_configuration={"iceServers": ice},
-                async_processing=True,
-            )
-            st.caption("FPS de procesamiento por fotograma, no tasa real de video ni benchmark oficial.")
-        except Exception as exc:
-            st.error(f"Cámara no disponible: {exc}")
         return
 
     uploaded = (

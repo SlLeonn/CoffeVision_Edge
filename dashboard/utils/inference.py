@@ -76,27 +76,6 @@ def photo_predict(model, lock, image, cfg, device):
     return annotated, data, ms
 
 
-def frame_predict(model, lock, bgr, cfg, device):
-    from coffeevision import detections
-
-    with lock:
-        t = time.perf_counter()
-        result = model.predict(
-            bgr,
-            imgsz=cfg["imgsz"],
-            conf=cfg["confidence"],
-            iou=cfg["nms_iou"],
-            device=device,
-            batch=1,
-            rect=False,
-            verbose=False,
-        )[0]
-        data = detections(result)
-        annotated = result.plot()
-        ms = (time.perf_counter() - t) * 1000
-    return annotated, data, ms
-
-
 def list_usb_video_devices(dev_dir=Path("/dev"), system_name=None):
     """Return numerically sorted Linux /dev/videoN indices, or [0, 1, 2, 3] elsewhere."""
     os_name = platform.system() if system_name is None else system_name

@@ -36,7 +36,6 @@ bash scripts/pi4-run.sh
    ```
    - Si solo vas a correr checkpoints PyTorch (`.pt`) sin ExecuTorch, usa `requirements.txt` en lugar de `requirements-executorch.txt`.
    - En ARM64, si `pip install` intenta descargar paquetes CUDA innecesarios para `torch`, prueba primero `python -m pip install --dry-run -r requirements.txt` o instala `torch==2.15.0 torchvision==0.29.2` con `--index-url https://download.pytorch.org/whl/cpu` y luego el resto de dependencias.
-   - El modo opcional **Cámara en vivo (WebRTC)** requiere además `python -m pip install "streamlit-webrtc>=0.63,<1"` (no es necesario para la cámara USB en la Pi 4).
 4. Iniciar el dashboard **desde la raíz del repositorio** para cargar `.streamlit/config.toml` (`127.0.0.1:8501`):
    ```sh
    python -m streamlit run dashboard/main.py

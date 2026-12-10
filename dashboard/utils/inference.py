@@ -1,4 +1,7 @@
 import atexit
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import json
+import os
 from pathlib import Path
 import platform
 import re
@@ -371,3 +374,129 @@ def get_usb_preview():
 
 def stop_usb_preview():
     _USB_PREVIEW.stop()
+
+
+class MjpegPreviewServer:
+    """Loopback-only MJPEG HTTP server for smooth USB viewfinder streaming without ML inference."""
+
+    def __init__(self, stream, host="127.0.0.1", port=None, frame_interval=0.06):
+        self._stream = stream
+        self._host = host
+        self._requested_port = int(os.environ.get("COFFEEVISION_PREVIEW_PORT", 8502)) if port is None else int(port)
+        self._frame_interval = frame_interval
+        self._lock = Lock()
+        self._server = None
+        self._thread = None
+        self._gamma = 1.0
+        self._brightness = 1.0
+        self._quality = 65
+        self._max_width = 640
+
+    @property
+    def is_running(self):
+        return self._server is not None and self._thread is not None and self._thread.is_alive()
+
+    @property
+    def port(self):
+        return None if self._server is None else int(self._server.server_address[1])
+
+    def set_adjustments(self, *, gamma=1.0, brightness=1.0, quality=65, max_width=640):
+        with self._lock:
+            self._gamma = float(gamma)
+            self._brightness = float(brightness)
+            self._quality = int(quality)
+            self._max_width = int(max_width)
+
+    def _adjustments(self):
+        with self._lock:
+            return self._gamma, self._brightness, self._quality, self._max_width
+
+    def start(self):
+        with self._lock:
+            if self.is_running:
+                return self.port
+            parent = self
+
+            class _ReusableHTTPServer(ThreadingHTTPServer):
+                allow_reuse_address = True
+                daemon_threads = True
+
+            class _Handler(BaseHTTPRequestHandler):
+                def log_message(self, format, *args):
+                    return
+
+                def do_GET(self):
+                    path = self.path.split("?", 1)[0]
+                    if path == "/health":
+                        payload = json.dumps({
+                            "running": parent._stream.is_running,
+                            "port": parent.port,
+                        }).encode("utf-8")
+                        self.send_response(200)
+                        self.send_header("Content-Type", "application/json")
+                        self.send_header("Content-Length", str(len(payload)))
+                        self.send_header("Cache-Control", "no-store")
+                        self.end_headers()
+                        self.wfile.write(payload)
+                        return
+                    if path != "/stream":
+                        self.send_error(404)
+                        return
+
+                    self.send_response(200)
+                    self.send_header("Content-Type", "multipart/x-mixed-replace; boundary=frame")
+                    self.send_header("Cache-Control", "no-store, no-cache, must-revalidate, max-age=0")
+                    self.send_header("Pragma", "no-cache")
+                    self.end_headers()
+                    try:
+                        while parent.is_running and parent._stream.is_running:
+                            gamma, brightness, quality, max_width = parent._adjustments()
+                            jpeg = parent._stream.latest_jpeg(
+                                quality=quality, max_width=max_width, gamma=gamma, brightness=brightness
+                            )
+                            if jpeg is not None:
+                                header = (
+                                    b"--frame\r\n"
+                                    b"Content-Type: image/jpeg\r\n"
+                                    + f"Content-Length: {len(jpeg)}\r\n\r\n".encode("ascii")
+                                )
+                                self.wfile.write(header + jpeg + b"\r\n")
+                                self.wfile.flush()
+                            time.sleep(parent._frame_interval)
+                    except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError, OSError):
+                        return
+
+            self._server = _ReusableHTTPServer((self._host, self._requested_port), _Handler)
+            self._thread = Thread(
+                target=self._server.serve_forever,
+                kwargs={"poll_interval": 0.2},
+                name="coffeevision-mjpeg-server",
+                daemon=True,
+            )
+            self._thread.start()
+            return self.port
+
+    def stop(self):
+        with self._lock:
+            srv = self._server
+            thread = self._thread
+            self._server = None
+            self._thread = None
+        if srv is not None:
+            srv.shutdown()
+            srv.server_close()
+        if thread is not None and thread.is_alive():
+            thread.join(timeout=2.0)
+
+
+_MJPEG_SERVER = MjpegPreviewServer(_USB_PREVIEW)
+atexit.register(_MJPEG_SERVER.stop)
+
+
+def start_mjpeg_preview():
+    _MJPEG_SERVER.start()
+    return _MJPEG_SERVER
+
+
+def stop_mjpeg_preview():
+    _MJPEG_SERVER.stop()

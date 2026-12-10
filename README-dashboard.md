@@ -42,9 +42,9 @@ bash scripts/pi4-run.sh
    python -m streamlit run dashboard/main.py
    ```
    - Si la Pi 4 tiene escritorio local, abre `http://127.0.0.1:8501`.
-   - Si operas la Pi 4 por SSH desde un portátil, abre un túnel SSH desde tu portátil y entra a `http://127.0.0.1:8501`:
+   - Si operas la Pi 4 por SSH desde un portátil, abre un túnel SSH (puerto `8501` para el dashboard y `8502` para la vista previa MJPEG fluida) y entra a `http://127.0.0.1:8501`:
      ```sh
-     ssh -L 8501:127.0.0.1:8501 <usuario>@<ip-o-hostname-pi>
+     ssh -N -L 8501:127.0.0.1:8501 -L 8502:127.0.0.1:8502 <usuario>@<ip-o-hostname-pi>
      ```
 
 ## Cámara USB en la Raspberry Pi 4

@@ -23,6 +23,7 @@ from utils.inference import (
     list_v4l2_controls,
     photo_predict,
     set_v4l2_controls,
+    start_mjpeg_preview,
     stop_usb_preview,
 )
 from utils.paths import ROOT, RUN, config, discover_models
@@ -267,10 +268,35 @@ def app():
         sw_gamma, sw_brightness = _render_usb_camera_controls(cam_idx)
 
         stream = get_usb_preview()
+        compat_8501 = st.checkbox(
+            "Modo compatibilidad (solo puerto 8501)",
+            value=False,
+            help="Desactívalo para usar el stream MJPEG fluido (~15–20 FPS) en el puerto 8502.",
+        )
         if live_on:
             try:
                 stream.start(cam_idx, width=width, height=height)
-                _usb_live_viewfinder(sw_gamma, sw_brightness)
+                if not compat_8501:
+                    try:
+                        mjpeg = start_mjpeg_preview()
+                        mjpeg.set_adjustments(gamma=sw_gamma, brightness=sw_brightness, quality=65, max_width=640)
+                        port = mjpeg.port
+                        st.markdown(
+                            f'<img src="http://127.0.0.1:{port}/stream?cam={cam_idx}&w={width}&h={height}" '
+                            f'style="width:100%;max-width:720px;border-radius:14px;border:1px solid #cdd9c7;display:block;" '
+                            f'alt="Vista previa MJPEG en vivo" />',
+                            unsafe_allow_html=True,
+                        )
+                        st.caption(
+                            f"Vista previa MJPEG fluida en vivo (`http://127.0.0.1:{port}/stream`, sin ejecutar el modelo). "
+                            f"Si accedes por SSH y no carga la imagen, abre el túnel con "
+                            f"`ssh -N -L 8501:127.0.0.1:8501 -L {port}:127.0.0.1:{port} <usuario>@<ip-pi>` "
+                            f"o marca «Modo compatibilidad (solo puerto 8501)»."
+                        )
+                    except OSError:
+                        _usb_live_viewfinder(sw_gamma, sw_brightness)
+                else:
+                    _usb_live_viewfinder(sw_gamma, sw_brightness)
             except Exception as exc:
                 stop_usb_preview()
                 st.error(f"No se pudo iniciar la vista previa USB: {exc}")

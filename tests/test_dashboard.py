@@ -324,3 +324,37 @@ class DashboardPathsAndReports(unittest.TestCase):
             [c[-1] for c in calls],
             ["--set-ctrl=auto_exposure=1", "--set-ctrl=exposure_time_absolute=40", "--set-ctrl=brightness=-10"],
         )
+
+    def test_mjpeg_preview_server_streams_frames_on_loopback(self):
+        import json
+        from urllib.request import urlopen
+
+        class FakeStream:
+            is_running = True
+
+            def latest_jpeg(self, quality=65, max_width=640, gamma=1.0, brightness=1.0):
+                return b"\xff\xd8FAKEJPEG\xff\xd9"
+
+        fake_stream = FakeStream()
+        server = inference.MjpegPreviewServer(fake_stream, host="127.0.0.1", port=0, frame_interval=0.01)
+        try:
+            port = server.start()
+            self.assertIsNotNone(port)
+            self.assertGreater(port, 0)
+
+            with urlopen(f"http://127.0.0.1:{port}/health", timeout=3) as resp:
+                self.assertEqual(resp.status, 200)
+                health = json.loads(resp.read().decode("utf-8"))
+            self.assertEqual(health, {"running": True, "port": port})
+
+            with urlopen(f"http://127.0.0.1:{port}/stream", timeout=3) as resp:
+                self.assertEqual(resp.status, 200)
+                self.assertIn("multipart/x-mixed-replace", resp.headers.get("Content-Type", ""))
+                chunk = resp.read(128)
+                fake_stream.is_running = False
+            self.assertIn(b"--frame\r\n", chunk)
+            self.assertIn(b"\xff\xd8FAKEJPEG\xff\xd9", chunk)
+        finally:
+            fake_stream.is_running = False
+            server.stop()
+        self.assertFalse(server.is_running)

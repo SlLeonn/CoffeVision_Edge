@@ -1,0 +1,251 @@
+from collections import Counter
+import hashlib
+from io import BytesIO
+import json
+import os
+from pathlib import Path
+
+import pandas as pd
+from PIL import Image, ImageOps
+import streamlit as st
+
+from utils.inference import (
+    capture_usb_photo,
+    engine,
+    frame_predict,
+    list_usb_video_devices,
+    photo_predict,
+)
+from utils.paths import ROOT, RUN, config, discover_models
+from utils.reports import model_stamp, validate_model_path
+
+USB_RESOLUTIONS = {
+    "Predeterminada": (None, None),
+    "640 × 480": (640, 480),
+    "1280 × 720": (1280, 720),
+}
+
+
+def _select_model_path():
+    found = discover_models()
+    default_path = str(RUN / "weights/best.pt")
+    options = []
+    for p in found:
+        try:
+            label = str(p.relative_to(ROOT))
+        except ValueError:
+            label = str(p)
+        options.append((label, str(p)))
+    options.append(("Ruta personalizada…", None))
+    choice = st.selectbox(
+        "Modelo local (.pt o directorio ExecuTorch)",
+        options,
+        format_func=lambda item: item[0],
+    )
+    initial = choice[1] if choice[1] is not None else default_path
+    raw = st.text_input(
+        "Ruta de checkpoint local confiable (.pt o *_executorch_model)",
+        initial,
+    )
+    return Path(raw).expanduser()
+
+
+def _render_prediction_result(image, annotated, data, ms):
+    left, right = st.columns(2)
+    left.image(image, caption="Imagen original", width="stretch")
+    right.image(annotated, caption="Detección del modelo", width="stretch")
+    a, b, c = st.columns(3)
+    a.metric("Cajas retenidas", len(data["detections"]))
+    b.metric("Tiempo de predicción (UI)", f"{ms:.1f} ms")
+    scores = [x["confidence"] for x in data["detections"]]
+    c.metric("Confianza media", f"{sum(scores) / len(scores):.1%}" if scores else "—")
+    st.caption(
+        "Tiempo orientativo de una sola ejecución en interfaz; "
+        "no sustituye el benchmark oficial en proceso aislado (`coffeevision.py benchmark`)."
+    )
+    if scores:
+        counts = Counter(x["class_name"] for x in data["detections"])
+        st.bar_chart(pd.Series(counts, name="Cajas"), color="#527C49")
+    if data["detections"]:
+        st.dataframe(data["detections"], width="stretch")
+    else:
+        st.info("Sin detecciones retenidas; esto no confirma que la hoja esté sana.")
+    st.download_button(
+        "Descargar detecciones JSON",
+        json.dumps(data, indent=2, ensure_ascii=False),
+        "detections.json",
+        "application/json",
+    )
+    buf = BytesIO()
+    annotated.save(buf, format="PNG")
+    st.download_button("Descargar imagen anotada", buf.getvalue(), "prediction.png", "image/png")
+
+
+def _run_photo_flow(image, image_bytes, path, cfg, device, auto_run=False):
+    try:
+        valid_path = validate_model_path(path)
+        stamp = model_stamp(valid_path)
+    except ValueError:
+        valid_path = None
+        stamp = None
+
+    sig = hashlib.sha256(
+        image_bytes + str((str(path), cfg, device, stamp)).encode()
+    ).hexdigest()
+
+    run_now = auto_run or st.button("Analizar imagen", type="primary")
+    if run_now:
+        try:
+            if valid_path is None:
+                validate_model_path(path)
+            with st.spinner("Procesando imagen…"):
+                model, lock = engine(str(valid_path.resolve()), stamp)
+                annotated, data, ms = photo_predict(model, lock, image, cfg, device)
+            st.session_state["photo_result"] = (sig, annotated, data, ms)
+        except Exception as exc:
+            st.session_state.pop("photo_result", None)
+            st.error(f"No se pudo inferir: {exc}")
+
+    cached = st.session_state.get("photo_result")
+    if cached and cached[0] == sig:
+        _, annotated, data, ms = cached
+        _render_prediction_result(image, annotated, data, ms)
+    else:
+        st.image(image, caption="Imagen original · lista para analizar", width="stretch")
+
+
+def app():
+    st.title("Explora la salud visual de la hoja")
+    st.write("Selecciona una imagen o captura una hoja con la cámara USB de la Raspberry Pi 4 para localizar daños visibles.")
+    st.caption("Modelo local de tres clases (.pt o ExecuTorch) · misma ruta de predicción que la CLI · sin envío a la nube")
+
+    path = _select_model_path()
+    cfg = config()
+    a, b, c = st.columns(3)
+    cfg["confidence"] = a.slider("Confianza", 0.01, 1.0, float(cfg["confidence"]), 0.01)
+    cfg["nms_iou"] = b.slider("IoU de NMS", 0.01, 1.0, float(cfg["nms_iou"]), 0.01)
+    device = c.selectbox("Dispositivo", ["cpu", "0"], help="En Raspberry Pi 4 usa siempre 'cpu'. '0' requiere GPU CUDA.")
+    st.caption("Umbrales exploratorios; congélalos en validación antes de la prueba final.")
+
+    mode = st.radio(
+        "Fuente",
+        ["Archivo", "Cámara USB (Pi 4)", "Captura navegador", "Cámara en vivo (WebRTC)"],
+        horizontal=True,
+    )
+
+    if mode == "Cámara USB (Pi 4)":
+        st.info(
+            "Captura una fotografía fija directamente desde la cámara USB conectada a la Raspberry Pi 4 "
+            "(/dev/videoN) mediante OpenCV. Funciona incluso abriendo el dashboard desde otro equipo por túnel SSH."
+        )
+        devices = list_usb_video_devices()
+        col1, col2, col3 = st.columns(3)
+        cam_idx = col1.selectbox(
+            "Dispositivo USB",
+            devices,
+            format_func=lambda idx: f"Cámara {idx} (/dev/video{idx})",
+        )
+        res_label = col2.selectbox("Resolución solicitada", list(USB_RESOLUTIONS))
+        auto_analyze = col3.checkbox("Analizar al capturar", value=True)
+        width, height = USB_RESOLUTIONS[res_label]
+
+        captured_now = False
+        if st.button("Tomar foto (cámara USB)", type="primary"):
+            try:
+                with st.spinner(f"Capturando desde cámara USB {cam_idx}…"):
+                    img = capture_usb_photo(cam_idx, width=width, height=height)
+                buf = BytesIO()
+                img.save(buf, format="PNG")
+                st.session_state["usb_capture"] = (img, buf.getvalue())
+                captured_now = True
+            except Exception as exc:
+                st.error(f"No se pudo capturar desde la cámara USB: {exc}")
+
+        usb_data = st.session_state.get("usb_capture")
+        if usb_data is None:
+            st.caption("Pulsa «Tomar foto (cámara USB)» cuando la hoja esté enfocada frente a la cámara.")
+            return
+        image, raw_bytes = usb_data
+        _run_photo_flow(image, raw_bytes, path, cfg, device, auto_run=captured_now and auto_analyze)
+        return
+
+    if mode == "Cámara en vivo (WebRTC)":
+        st.info(
+            "Modo opcional local que usa la cámara del navegador sin servidores externos. "
+            "En Raspberry Pi 4 con cámara USB usa «Cámara USB (Pi 4)» para seguir el flujo oficial de fotografía local."
+        )
+        ice = []
+        if (
+            os.getenv("COFFEEVISION_TURN_URL")
+            and os.getenv("COFFEEVISION_TURN_USER")
+            and os.getenv("COFFEEVISION_TURN_PASSWORD")
+        ):
+            ice.append({
+                "urls": [os.environ["COFFEEVISION_TURN_URL"]],
+                "username": os.environ["COFFEEVISION_TURN_USER"],
+                "credential": os.environ["COFFEEVISION_TURN_PASSWORD"],
+            })
+        try:
+            valid_path = validate_model_path(path)
+            stamp = model_stamp(valid_path)
+        except ValueError as exc:
+            st.warning(str(exc))
+            return
+        try:
+            from streamlit_webrtc import WebRtcMode, webrtc_streamer
+            import av
+            import cv2
+        except ModuleNotFoundError:
+            st.warning(
+                "El modo WebRTC es opcional y no está instalado (`streamlit-webrtc` / `av`). "
+                "Usa «Cámara USB (Pi 4)» o instala `python -m pip install streamlit-webrtc` si lo necesitas."
+            )
+            return
+        try:
+            model, lock = engine(str(valid_path.resolve()), stamp)
+
+            def callback(frame):
+                bgr = frame.to_ndarray(format="bgr24")
+                try:
+                    out, data, ms = frame_predict(model, lock, bgr, cfg, device)
+                    text = f"Detecciones: {len(data['detections'])} | {ms:.0f} ms | {1000 / max(ms, 0.001):.1f} FPS proc."
+                    cv2.rectangle(out, (0, 0), (min(out.shape[1], 570), 32), (25, 45, 25), -1)
+                    cv2.putText(out, text, (7, 22), cv2.FONT_HERSHEY_SIMPLEX, 0.55, (255, 255, 255), 1, cv2.LINE_AA)
+                except Exception:
+                    out = bgr.copy()
+                    cv2.putText(out, "ERROR DE INFERENCIA", (10, 30), cv2.FONT_HERSHEY_SIMPLEX, 0.7, (0, 0, 255), 2)
+                return av.VideoFrame.from_ndarray(out, format="bgr24")
+
+            key = hashlib.sha256(str((valid_path, cfg, device)).encode()).hexdigest()[:16]
+            webrtc_streamer(
+                key="coffee-" + key,
+                mode=WebRtcMode.SENDRECV,
+                video_frame_callback=callback,
+                media_stream_constraints={
+                    "video": {"width": {"ideal": 640}, "height": {"ideal": 480}, "frameRate": {"ideal": 10, "max": 15}},
+                    "audio": False,
+                },
+                rtc_configuration={"iceServers": ice},
+                async_processing=True,
+            )
+            st.caption("FPS de procesamiento por fotograma, no tasa real de video ni benchmark oficial.")
+        except Exception as exc:
+            st.error(f"Cámara no disponible: {exc}")
+        return
+
+    uploaded = (
+        st.file_uploader("Fotografía de hoja", type=["jpg", "jpeg", "png", "webp"])
+        if mode == "Archivo"
+        else st.camera_input("Captura una hoja desde el navegador")
+    )
+    if uploaded is None:
+        return
+    try:
+        raw_bytes = uploaded.getvalue()
+        image = ImageOps.exif_transpose(Image.open(BytesIO(raw_bytes))).convert("RGB")
+        if image.width * image.height > 25_000_000:
+            raise ValueError("Imagen demasiado grande (máximo 25 MP).")
+    except Exception as exc:
+        st.error(f"Imagen inválida: {exc}")
+        return
+    _run_photo_flow(image, raw_bytes, path, cfg, device, auto_run=False)

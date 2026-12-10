@@ -23,7 +23,8 @@ Choose the requirements file for the task, then run `python -m pip check`:
 | Run the WSL training notebook, interactive plots and edge exports | `requirements-notebook.txt` |
 | Train/evaluate or run PyTorch on the Pi | `requirements.txt` |
 | Export on x86-64 Linux or run `.pte` on the Pi | `requirements-executorch.txt` |
-| Run the local demo with a `.pt` checkpoint | `requirements-demo.txt` |
+| Run the local Gradio demo with a `.pt` checkpoint | `requirements-demo.txt` |
+| Run the local Streamlit interface (Pi 4 + USB camera) | `requirements-dashboard.txt` (+ `requirements.txt` or `requirements-executorch.txt`) |
 
 For GPU training on WSL2, set up the host GPU driver and verify GPU visibility inside WSL before using `--device 0`. For the Pi use a 64-bit OS (`uname -m` must show `aarch64`) and a Python version matching the pinned wheels. The pins were checked against published metadata and release files; installing and running the stack on the Pi is still a smoke-test milestone.
 
@@ -79,6 +80,11 @@ OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 taskset -c 2 \
   python coffeevision.py benchmark --model runs/train/weights/best_executorch_model data/photo.jpg
 ```
 
-For the local demo, run `python coffeevision.py demo --model runs/train/weights/best.pt`. Open the loopback URL shown in the terminal and upload one photo; the UI displays marked boxes and the same detection object as `predict`. This is not a published Space. The model commands may print diagnostic lines before their final JSON; `validate` emits only JSON on success.
+For the local demo, you have two loopback-only (`127.0.0.1`) options that both use the same `coffeevision.predict` path and never publish a Space:
+
+- **Minimal Gradio demo:** `python coffeevision.py demo --model runs/train/weights/best.pt` (upload one photo).
+- **Full local Streamlit dashboard (recommended on Raspberry Pi 4 with USB camera):** install `requirements-dashboard.txt` alongside `requirements.txt` or `requirements-executorch.txt` and run `python -m streamlit run dashboard/main.py`. It supports both `.pt` checkpoints and intact ExecuTorch export directories (`*_executorch_model`), photo uploads, and still-photo capture directly from a local USB camera (`/dev/videoN`) via OpenCV. See [README-dashboard.md](README-dashboard.md) for Pi 4 USB camera setup and SSH tunnel access (`ssh -L 8501:127.0.0.1:8501 ...`).
+
+The model commands may print diagnostic lines before their final JSON; `validate` emits only JSON on success.
 
 The shared baseline has not yet been benchmarked on the Raspberry Pi or evaluated on the final test split.

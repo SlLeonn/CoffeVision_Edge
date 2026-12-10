@@ -1,0 +1,223 @@
+import os
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from types import ModuleType, SimpleNamespace
+from unittest import mock
+
+from dashboard.utils import inference, paths, reports
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+
+
+class DashboardPathsAndReports(unittest.TestCase):
+    def test_root_points_to_repository_root_and_loads_example_config(self):
+        self.assertEqual(paths.ROOT, REPO_ROOT)
+        self.assertTrue((paths.ROOT / "coffeevision.py").is_file())
+        with tempfile.TemporaryDirectory() as tmp:
+            fake_root = Path(tmp)
+            (fake_root / "experiment.example.toml").write_text(
+                "imgsz = 640\nconfidence = 0.25\nnms_iou = 0.70\n", encoding="utf-8"
+            )
+            with mock.patch.object(paths, "ROOT", fake_root), mock.patch.dict(os.environ, {}, clear=False):
+                os.environ.pop("COFFEEVISION_CONFIG", None)
+                cfg = paths.config()
+        self.assertEqual(cfg["imgsz"], 640)
+        self.assertEqual(cfg["confidence"], 0.25)
+        self.assertEqual(cfg["nms_iou"], 0.70)
+
+    def test_config_respects_custom_toml_and_rejects_missing_file(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            custom = Path(tmp) / "pi.toml"
+            custom.write_text("confidence = 0.42\nnms_iou = 0.55\n", encoding="utf-8")
+            with mock.patch.dict(os.environ, {"COFFEEVISION_CONFIG": str(custom)}):
+                cfg = paths.config()
+            self.assertEqual(cfg["confidence"], 0.42)
+            self.assertEqual(cfg["nms_iou"], 0.55)
+
+            missing = Path(tmp) / "does-not-exist.toml"
+            with mock.patch.dict(os.environ, {"COFFEEVISION_CONFIG": str(missing)}):
+                with self.assertRaises(FileNotFoundError):
+                    paths.config()
+
+    def test_discover_models_includes_coffee_variants_and_skips_coco_weights(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            fake_root = Path(tmp)
+            fake_run = fake_root / "runs/yolo11n-baseline"
+            (fake_run / "weights").mkdir(parents=True)
+            (fake_run / "weights/best.pt").write_bytes(b"pt")
+            (fake_root / "weights").mkdir()
+            (fake_root / "weights/yolo11n.pt").write_bytes(b"coco")
+            coco_et = fake_root / "weights/yolo11n_executorch_model"
+            coco_et.mkdir()
+            (coco_et / "model.pte").write_bytes(b"pte")
+            (coco_et / "metadata.yaml").write_text("names: {}", encoding="utf-8")
+            coffee_et = fake_root / "artifacts/fp32_executorch_model"
+            coffee_et.mkdir(parents=True)
+            (coffee_et / "model.pte").write_bytes(b"pte")
+            (coffee_et / "metadata.yaml").write_text("names: {}", encoding="utf-8")
+
+            with mock.patch.object(paths, "ROOT", fake_root), mock.patch.object(paths, "RUN", fake_run):
+                found = paths.discover_models()
+
+        names = [p.name for p in found]
+        self.assertEqual(names, ["best.pt", "fp32_executorch_model"])
+
+    def test_validate_model_path_accepts_pt_and_intact_executorch_dir(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            pt = root / "best.pt"
+            pt.write_bytes(b"pt")
+            self.assertEqual(reports.validate_model_path(pt), pt)
+            self.assertEqual(reports.model_stamp(pt)[0], "pt")
+
+            export_dir = root / "best_executorch_model"
+            export_dir.mkdir()
+            (export_dir / "model.pte").write_bytes(b"pte")
+            with self.assertRaises(ValueError):
+                reports.validate_model_path(export_dir)
+            (export_dir / "metadata.yaml").write_text("names:\n  0: roya\n", encoding="utf-8")
+            self.assertEqual(reports.validate_model_path(export_dir), export_dir)
+            self.assertEqual(reports.model_stamp(export_dir)[0], "executorch")
+
+            bad = root / "notes.txt"
+            bad.write_text("x", encoding="utf-8")
+            with self.assertRaises(ValueError):
+                reports.validate_model_path(bad)
+
+    def test_parse_cli_json_handles_clean_and_prefixed_output(self):
+        clean = '{"split": "val", "map50": 0.5}'
+        self.assertEqual(reports.parse_cli_json(clean), {"split": "val", "map50": 0.5})
+
+        prefixed = (
+            "Ultralytics 8.4.227 Python-3.12.0\n"
+            "Loading best_executorch_model for ExecuTorch inference...\n"
+            '{"model": "best_executorch_model", "latency_median_ms": 120.5}\n'
+        )
+        self.assertEqual(
+            reports.parse_cli_json(prefixed),
+            {"model": "best_executorch_model", "latency_median_ms": 120.5},
+        )
+
+        with self.assertRaises(ValueError):
+            reports.parse_cli_json("no json here\nstill nothing\n")
+
+    def test_benchmark_reductions_reports_savings_and_regressions(self):
+        baseline = {
+            "latency_median_ms": 200.0,
+            "latency_p95_ms": 250.0,
+            "peak_rss_kib": 500_000,
+            "artifact_bytes": 10_000_000,
+        }
+        candidate = {
+            "latency_median_ms": 150.0,
+            "latency_p95_ms": 300.0,
+            "peak_rss_kib": 400_000,
+            "artifact_bytes": 12_000_000,
+        }
+        red = reports.benchmark_reductions(baseline, candidate)
+        self.assertAlmostEqual(red["Mediana (ms)"], 25.0)
+        self.assertAlmostEqual(red["p95 (ms)"], -20.0)
+        self.assertAlmostEqual(red["RSS pico (MiB)"], 20.0)
+        self.assertAlmostEqual(red["Artefacto (MiB)"], -20.0)
+
+    def test_list_usb_video_devices_sorts_numerically_on_linux(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            dev = Path(tmp)
+            for name in ("video10", "video2", "video0", "video19", "video1", "videoctl"):
+                (dev / name).write_text("", encoding="utf-8")
+            self.assertEqual(
+                inference.list_usb_video_devices(dev_dir=dev, system_name="Linux"),
+                [0, 1, 2, 10, 19],
+            )
+
+    def test_load_engine_validates_three_coffee_classes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            pt = Path(tmp) / "best.pt"
+            pt.write_bytes(b"pt")
+            good_model = SimpleNamespace(names={0: "roya", 1: "coco", 2: "minador"})
+            bad_model = SimpleNamespace(names={0: "person", 1: "bicycle"})
+
+            with mock.patch("coffeevision.load_model", return_value=good_model):
+                model, lock = inference._load_engine(pt)
+                self.assertIs(model, good_model)
+                self.assertIsNotNone(lock)
+
+            with mock.patch("coffeevision.load_model", return_value=bad_model):
+                with self.assertRaises(ValueError):
+                    inference._load_engine(pt)
+
+    def test_capture_usb_photo_warms_up_converts_and_releases_camera(self):
+        state = {"opened": True, "reads": 0, "released": False, "props": {}}
+
+        class FakeCap:
+            def isOpened(self):
+                return state["opened"]
+
+            def set(self, prop, value):
+                state["props"][prop] = value
+                return True
+
+            def read(self):
+                state["reads"] += 1
+                return True, f"bgr_frame_{state['reads']}"
+
+            def release(self):
+                state["released"] = True
+
+        fake_cv2 = SimpleNamespace(
+            CAP_V4L2=200,
+            CAP_PROP_FRAME_WIDTH=3,
+            CAP_PROP_FRAME_HEIGHT=4,
+            COLOR_BGR2RGB=4,
+            VideoCapture=lambda idx, *args: FakeCap(),
+            cvtColor=lambda frame, code: f"rgb({frame})",
+        )
+        fake_pil = ModuleType("PIL")
+        fake_image = ModuleType("PIL.Image")
+        fake_image.fromarray = lambda arr: ("IMG", arr)
+        fake_pil.Image = fake_image
+
+        with mock.patch.dict(sys.modules, {"PIL": fake_pil, "PIL.Image": fake_image}):
+            out = inference.capture_usb_photo(
+                camera_index=0, width=640, height=480, warmup_frames=3, cv2_module=fake_cv2
+            )
+
+        self.assertEqual(out, ("IMG", "rgb(bgr_frame_4)"))
+        self.assertTrue(state["released"])
+        self.assertEqual(state["props"], {3: 640, 4: 480})
+
+    def test_capture_usb_photo_releases_and_raises_on_unopened_or_empty_read(self):
+        released = []
+
+        class ClosedCap:
+            def isOpened(self):
+                return False
+
+            def release(self):
+                released.append("closed")
+
+        class EmptyReadCap:
+            def isOpened(self):
+                return True
+
+            def read(self):
+                return False, None
+
+            def release(self):
+                released.append("empty")
+
+        with self.assertRaises(RuntimeError):
+            inference.capture_usb_photo(
+                camera_index=2,
+                cv2_module=SimpleNamespace(CAP_V4L2=200, VideoCapture=lambda idx, *args: ClosedCap()),
+            )
+        with self.assertRaises(RuntimeError):
+            inference.capture_usb_photo(
+                camera_index=0,
+                warmup_frames=1,
+                cv2_module=SimpleNamespace(CAP_V4L2=200, VideoCapture=lambda idx, *args: EmptyReadCap()),
+            )
+        self.assertIn("closed", released)
+        self.assertIn("empty", released)

@@ -39,19 +39,26 @@ if [ ! -d ".venv" ]; then
 fi
 # shellcheck disable=SC1091
 source .venv/bin/activate
-python -m pip install --upgrade pip
 
-echo "[4/5] Instalando PyTorch CPU (evita descargar librerías CUDA en la Pi 4)..."
-if ! python -m pip install "torch==2.15.0" "torchvision==0.29.2" --index-url https://download.pytorch.org/whl/cpu; then
+PIP_TMP="$PWD/.pip-tmp"
+mkdir -p "$PIP_TMP"
+trap 'rm -rf "$PIP_TMP"' EXIT
+export TMPDIR="$PIP_TMP"
+
+PIP_OPTS=(--no-cache-dir --timeout 120 --retries 15 --resume-retries 15)
+python -m pip install "${PIP_OPTS[@]}" --upgrade pip
+
+echo "[4/5] Instalando PyTorch CPU (evita /tmp pequeño y librerías CUDA en la Pi 4)..."
+if ! python -m pip install "${PIP_OPTS[@]}" "torch==2.15.0" "torchvision==0.29.2" --index-url https://download.pytorch.org/whl/cpu; then
   echo "Aviso: no se encontró wheel CPU en download.pytorch.org; continuando con requirements..."
 fi
 
 if [ "${1:-}" = "--no-executorch" ]; then
-  python -m pip install -r requirements.txt
+  python -m pip install "${PIP_OPTS[@]}" --extra-index-url https://download.pytorch.org/whl/cpu -r requirements.txt
 else
-  python -m pip install -r requirements-executorch.txt
+  python -m pip install "${PIP_OPTS[@]}" --extra-index-url https://download.pytorch.org/whl/cpu -r requirements-executorch.txt
 fi
-python -m pip install -r requirements-dashboard.txt
+python -m pip install "${PIP_OPTS[@]}" -r requirements-dashboard.txt
 
 echo "[5/5] Verificando entorno y pruebas rápidas..."
 python -m pip check

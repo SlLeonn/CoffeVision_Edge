@@ -103,3 +103,15 @@ For an interactive single-photo field demo, aim for an on-device inference laten
 OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 taskset -c 2 \
   python coffeevision.py benchmark --model runs/yolo11n-baseline/weights/best.pt captures/latest.jpg
 ```
+
+## Step 6. Model Variants Comparison (ARM64 Container)
+
+Observed artifact size and sample detections (`minador.png`, `conf >= 0.25`) across the three tested formats:
+
+| Format | Artifact Size | `minador.png` Detections | Top Confidence |
+|---|---|---|---|
+| PyTorch FP32 (`.pt`) | 5.3 MB | 23 | 0.892 |
+| ExecuTorch FP32 (`.pte`) | 10.1 MB | 23 | 0.892 |
+| ExecuTorch INT8 (`.pte`, 1,618 train imgs) | 4.1 MB | 21 | 0.893 |
+
+![YOLO11n Model Variants Comparison](imagenes/model_comparison.png)

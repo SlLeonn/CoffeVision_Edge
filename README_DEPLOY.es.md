@@ -103,3 +103,15 @@ Para una demo interactiva foto a foto en campo, el objetivo recomendado en la Ra
 OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 taskset -c 2 \
   python coffeevision.py benchmark --model runs/yolo11n-baseline/weights/best.pt captures/latest.jpg
 ```
+
+## Paso 6. Comparación de variantes del modelo (contenedor ARM64)
+
+Tamaño en disco y detecciones de muestra (`minador.png`, `conf >= 0.25`) observadas en los tres formatos probados:
+
+| Formato | Tamaño en disco | Detecciones en `minador.png` | Mayor confianza |
+|---|---|---|---|
+| PyTorch FP32 (`.pt`) | 5.3 MB | 23 | 0.892 |
+| ExecuTorch FP32 (`.pte`) | 10.1 MB | 23 | 0.892 |
+| ExecuTorch INT8 (`.pte`, 1,618 imgs `train`) | 4.1 MB | 21 | 0.893 |
+
+![Comparación de variantes del modelo YOLO11n](imagenes/model_comparison.png)

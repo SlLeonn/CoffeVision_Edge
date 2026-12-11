@@ -3,6 +3,7 @@ __pycache__/
 .pytest_cache/
 .codegraph/
 /data/
+/CoffeeLeaf-CO-v2/
 /weights/
 /runs/
 /artifacts/

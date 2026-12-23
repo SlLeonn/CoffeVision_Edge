@@ -23,7 +23,9 @@ Choose the requirements file for the task, then run `python -m pip check`:
 | Run the WSL training notebook, interactive plots and edge exports | `requirements-notebook.txt` |
 | Train/evaluate or run PyTorch on the Pi | `requirements.txt` |
 | Export on x86-64 Linux or run `.pte` on the Pi | `requirements-executorch.txt` |
-| Run the local demo with a `.pt` checkpoint | `requirements-demo.txt` |
+| Run the local Gradio demo with a `.pt` checkpoint | `requirements-demo.txt` |
+| Run the lightweight Pi 4 Edge UI (`edge_app.py`, recommended on Pi 4) | `requirements-executorch.txt` (or `requirements.txt`; no Streamlit needed) |
+| Run the optional desktop Streamlit dashboard (`dashboard/main.py`) | `requirements-dashboard.txt` (+ `requirements.txt` or `requirements-executorch.txt`) |
 
 For GPU training on WSL2, set up the host GPU driver and verify GPU visibility inside WSL before using `--device 0`. For the Pi use a 64-bit OS (`uname -m` must show `aarch64`) and a Python version matching the pinned wheels. The pins were checked against published metadata and release files; installing and running the stack on the Pi is still a smoke-test milestone.
 
@@ -79,6 +81,12 @@ OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 taskset -c 2 \
   python coffeevision.py benchmark --model runs/train/weights/best_executorch_model data/photo.jpg
 ```
 
-For the local demo, run `python coffeevision.py demo --model runs/train/weights/best.pt`. Open the loopback URL shown in the terminal and upload one photo; the UI displays marked boxes and the same detection object as `predict`. This is not a published Space. The model commands may print diagnostic lines before their final JSON; `validate` emits only JSON on success.
+For the local demo, choose the loopback-only (`127.0.0.1`) interface suited to the machine — all use the same `coffeevision.predict` path and never publish a Space:
+
+- **Lightweight Edge UI (recommended on Raspberry Pi 4, 1 GB RAM):** on a fresh 64-bit Pi 4, run `bash scripts/pi4-setup.sh` and then `bash scripts/pi4-run.sh` (runs `python edge_app.py` on `127.0.0.1:8501`). Zero Streamlit/PyArrow/Pandas RAM overhead, single-port SSH tunnel (`ssh -N -L 8501:127.0.0.1:8501 <user>@<pi-ip>`), smooth local MJPEG USB viewfinder with live V4L2 exposure/brightness controls, and support for both `.pt` checkpoints and intact ExecuTorch export directories (`*_executorch_model`). See [README-dashboard.md](README-dashboard.md).
+- **Optional desktop Streamlit dashboard:** install `requirements-dashboard.txt` and run `python -m streamlit run dashboard/main.py` from the repository root (or `./scripts/pi4-run.sh --streamlit`).
+- **Minimal Gradio demo:** `python coffeevision.py demo --model runs/train/weights/best.pt` (upload one photo).
+
+The model commands may print diagnostic lines before their final JSON; `validate` emits only JSON on success.
 
 The shared baseline has not yet been benchmarked on the Raspberry Pi or evaluated on the final test split.
